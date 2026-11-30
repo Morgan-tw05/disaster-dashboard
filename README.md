@@ -59,8 +59,6 @@ src/
 | `trend` | number[]（選填） | 近期數值，由舊到新，用於趨勢圖 |
 | `imageUrl` | string \| null（選填） | CCTV 影像網址 |
 
-欄位如果要調整，請和 PG2 一起改，並同步更新 `stations.sample.json` 與這份文件。
-
 ## 接上後端 API
 
 用 `.env`（由 `.env.example` 複製）的 `VITE_DATA_MODE` 切換資料來源，改完要重開 `npm run dev`：
@@ -75,7 +73,7 @@ src/
 
 ### `water-level` 模式的限制
 
-PG2 目前的 `/water-level` 只有 `station_id`、`datetime`、`water_level`，沒有名稱和座標，所以：
+目前的 `/water-level` 只有 `station_id`、`datetime`、`water_level`，沒有名稱和座標，所以：
 
 - 需要在 `src/data/station-meta.json` 補每個測站的基本資料，沒有座標的測站不會顯示在地圖上，左側「資料提醒」會告訴你有幾筆被略過
 - 狀態由前端依警戒水位判斷，規則在 `src/api/adapters.js` 的 `judgeStatus`：三級警戒 → 注意，二級或一級警戒 → 警戒，都沒設定 → 未設警戒值（待 SA 確認對應是否正確）
