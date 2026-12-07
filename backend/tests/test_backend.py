@@ -563,14 +563,63 @@ class TestBuildWaterMetaTool(unittest.TestCase):
         shutil.rmtree(tmp)
 
     @staticmethod
-    def wra_station(code, name, lat, lng, state="現存", basin="1140", address="台北市中山區", l1="", l2="", l3=""):
+    def wra_station(code, name, lat, lng, state="現存", basin="1140", address="台北市中山區", l1="", l2="", l3="",
+                    river="淡水河"):
         """水利署「河川水位測站站況」的格式（欄位名稱依實際下載的資料）。"""
         x, y = TestTM2.forward(lat, lng)
         return {
             "observatoryidentifier": code, "observatoryname": name, "observationstatus": state,
             "affiliatedbasin": basin, "locationaddress": address, "locationbytwd97_xy": f"{x:.2f} {y:.2f}",
-            "alertlevel1": l1, "alertlevel2": l2, "alertlevel3": l3,
+            "alertlevel1": l1, "alertlevel2": l2, "alertlevel3": l3, "rivername": river,
         }
+
+    def test_fill_alert_levels_from_second_dataset(self):
+        tmp = Path(tempfile.mkdtemp())
+        s = self.wra_station
+        stations = [
+            s("3132020RV1430H068", "千義橋(即時)", 24.0, 120.7, basin="1430", river="烏溪"),
+            s("3132020RV2560H027", "宜蘭橋", 24.75, 121.75, basin="2560", river="宜蘭河(宜蘭溪)"),
+            s("3132020RV1630H026", "中正橋", 23.1, 120.3, basin="1630", river="曾文溪"),
+            s("3132020RV1140H029", "台北橋", 25.05, 121.5, l1="8.5", l2="6.7"),
+            s("3132020RV1510H001", "同名橋", 23.8, 120.6, basin="1510", river="濁水溪"),
+        ]
+        alerts = [  # 「警戒水位值」的格式：沒有站號
+            # 支流的站：流域名稱對得上就算
+            {"水位站名": "千義橋", "流域名稱": "烏溪", "河川名稱": "貓羅溪",
+             "一級警戒水位": "98.5", "二級警戒水位": "96.9", "三級警戒水位": ""},
+            {"水位站名": "宜蘭橋", "流域名稱": "蘭陽溪", "河川名稱": "宜蘭河",
+             "一級警戒水位": "10.2", "二級警戒水位": "8.3", "三級警戒水位": ""},
+            # 同名但在別的河（臺北的中正橋），不能補到臺南的中正橋
+            {"水位站名": "中正橋", "流域名稱": "淡水河", "河川名稱": "新店溪",
+             "一級警戒水位": "10.5", "二級警戒水位": "8.3", "三級警戒水位": "5.4"},
+            # 站況資料已經有的，不要被蓋掉
+            {"水位站名": "台北橋", "流域名稱": "淡水河", "河川名稱": "淡水河",
+             "一級警戒水位": "99", "二級警戒水位": "", "三級警戒水位": ""},
+            # 對到兩筆，分不出是哪一筆，不補
+            {"水位站名": "同名橋", "流域名稱": "濁水溪", "河川名稱": "濁水溪", "一級警戒水位": "1"},
+            {"水位站名": "同名橋", "流域名稱": "濁水溪", "河川名稱": "清水溪", "一級警戒水位": "2"},
+        ]
+        src, alert_src, out = tmp / "in.json", tmp / "alerts.json", tmp / "out.json"
+        src.write_text(json.dumps(stations, ensure_ascii=False), encoding="utf-8")
+        alert_src.write_text(json.dumps(alerts, ensure_ascii=False), encoding="utf-8")
+        text = self.run_tool([str(src), "--alerts", str(alert_src), "--out", str(out)])
+        res = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(res["1430H068"]["alertLevels"], {"l1": 98.5, "l2": 96.9})
+        self.assertEqual(res["2560H027"]["alertLevels"], {"l1": 10.2, "l2": 8.3})
+        self.assertNotIn("alertLevels", res["1630H026"])
+        self.assertEqual(res["1140H029"]["alertLevels"], {"l1": 8.5, "l2": 6.7})
+        self.assertNotIn("alertLevels", res["1510H001"])
+        self.assertIn("其中 2 個由「警戒水位值」補上", text)
+
+        # 只給站況檔案時不會自己去下載「警戒水位值」；指定的檔案讀不到也照樣輸出，只是不補
+        out.unlink()
+        with unittest.mock.patch.object(bwm.urllib.request, "urlopen") as urlopen:
+            text = self.run_tool([str(src), "--out", str(out)])
+        urlopen.assert_not_called()
+        self.assertNotIn("alertLevels", json.loads(out.read_text(encoding="utf-8"))["1430H068"])
+        text = self.run_tool([str(src), "--alerts", str(tmp / "missing.json"), "--out", str(out)])
+        self.assertIn("「警戒水位值」讀不到，略過", text)
+        shutil.rmtree(tmp)
 
     def test_wra_station_format(self):
         tmp = Path(tempfile.mkdtemp())
@@ -616,7 +665,8 @@ class TestBuildWaterMetaTool(unittest.TestCase):
         res.__enter__.return_value = res
         with unittest.mock.patch.object(bwm.urllib.request, "urlopen", return_value=res) as urlopen:
             self.run_tool(["--out", str(out)])
-        self.assertEqual(urlopen.call_args.args[0].full_url, bwm.STATION_URL)
+        # 站況和「警戒水位值」都會下載
+        self.assertEqual([c.args[0].full_url for c in urlopen.call_args_list], [bwm.STATION_URL, bwm.ALERT_URL])
         self.assertIn("1010H001", json.loads(out.read_text(encoding="utf-8")))
         # 連不上（例如在國外被擋）時，結束並說明原因，不會寫出空的檔案
         out.unlink()

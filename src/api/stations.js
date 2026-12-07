@@ -73,7 +73,7 @@ export async function getStatic(name) {
   }
 }
 
-// 回傳 { stations: 測站陣列, notices: 要提醒使用者的訊息, tag: 標題旁的標籤（選填） }
+// 回傳 { stations: 測站陣列, notices: 要提醒使用者的訊息, snapshotTime: 靜態檔的匯出時間（只有 static 模式有） }
 export async function fetchStations() {
   if (DATA_MODE === 'static') {
     try {
@@ -81,11 +81,12 @@ export async function fetchStations() {
       return {
         stations: snapshot.stations,
         notices: [
-          `這是示範網頁，沒有連線後端；顯示的是 ${formatDateTime(snapshot.generatedAt)} 更新的資料，可能延遲數十分鐘，不是即時資訊。`,
+          `這個網頁沒有連線後端，資料由 GitHub Actions 定時更新（約每 10～20 分鐘，最後更新：${formatDateTime(snapshot.generatedAt)}），會比即時資料慢一些。`,
           // 匯出時一起存的各來源狀態（舊版匯出的檔案沒有）
           ...(snapshot.status ? statusNotices(snapshot.status) : []),
         ],
-        tag: '資料快照，非即時資訊',
+        // 標題旁依這個時間顯示「幾分鐘前更新」，太久沒更新會變成警告（見 App.vue）
+        snapshotTime: snapshot.generatedAt,
       }
     } catch (e) {
       return { stations: markSample(sample), notices: [`${e.message}目前先顯示示範資料。`] }

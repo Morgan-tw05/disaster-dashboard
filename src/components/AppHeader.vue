@@ -6,7 +6,8 @@ import { formatTime } from '../utils'
 const props = defineProps({
   stations: { type: Array, default: () => [] },
   latestUpdate: { type: String, default: '' },
-  sampleNote: { type: String, default: '' },
+  // 標題旁的標籤：{ text, tone: 'warn'（橘色警告）| 'info'（一般說明）, title（滑鼠移上去的說明，選填） }
+  tag: { type: Object, default: null },
   timeLabel: { type: String, default: '資料更新時間' },
   timeText: { type: String, default: '' }, // 已格式化的時間（歷史模式用），有給就不用 latestUpdate
 })
@@ -29,7 +30,7 @@ const chips = computed(() =>
   <header class="header">
     <div class="header__title">
       <h1>多功能防災情資一覽面板</h1>
-      <span v-if="sampleNote" class="tag-sample">{{ sampleNote }}</span>
+      <span v-if="tag" :class="['tag', `tag--${tag.tone}`]" :title="tag.title">{{ tag.text }}</span>
     </div>
 
     <ul class="header__summary" aria-label="測站狀態統計">
@@ -66,12 +67,19 @@ h1 {
   font-weight: 700;
   letter-spacing: 0.04em;
 }
-.tag-sample {
+.tag {
   padding: 2px 10px;
-  border: 1px solid var(--st-watch);
+  border: 1px solid;
   border-radius: 4px;
-  color: var(--st-watch);
   font-size: 12px;
+}
+.tag--warn {
+  border-color: var(--st-watch);
+  color: var(--st-watch);
+}
+.tag--info {
+  border-color: rgba(255, 255, 255, 0.35);
+  color: #d6e1ec;
 }
 .header__summary {
   display: flex;

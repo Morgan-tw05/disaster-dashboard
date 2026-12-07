@@ -57,7 +57,9 @@ const trendCaption = computed(() => props.station?.trendCaption ?? `最近 ${pro
         <p v-if="hasTrend" class="caption">{{ trendCaption }}</p>
         <p v-if="station.noData" class="hint">這個時間點沒有資料（後端沒有在執行，或測站沒有回報）。</p>
         <p v-else-if="statusKey === 'offline'" class="hint">這個測站的資料已過期或缺漏，數值僅供參考。</p>
-        <p v-else-if="statusKey === 'unknown'" class="hint">這個測站沒有設定警戒水位，無法判斷狀態。</p>
+        <p v-else-if="statusKey === 'unknown'" class="hint">
+          水利署沒有為這個測站訂定警戒水位，所以只顯示水位和趨勢，無法判斷是否達到警戒。
+        </p>
       </template>
 
       <template v-else>

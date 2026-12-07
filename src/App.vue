@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { DATA_MODE, fetchStations } from './api/stations'
 import { HISTORY_ENABLED, bucketLabel, fetchHistory, formatFrame, frameStations } from './api/history'
 import { REFRESH_MS } from './config'
+import { formatDateTime } from './utils'
 import AppHeader from './components/AppHeader.vue'
 import LayerPanel from './components/LayerPanel.vue'
 import MapView from './components/MapView.vue'
@@ -14,7 +15,8 @@ const USES_REAL_DATA = DATA_MODE === 'stations' || DATA_MODE === 'static'
 // ---- 即時（最新）資料 ----
 const liveStations = ref([])
 const liveNotices = ref([])
-const liveTag = ref('')
+const snapshotTime = ref('') // static 模式：GitHub Actions 匯出資料的時間
+const now = ref(Date.now()) // 每 30 秒更新，「幾分鐘前更新」才會跟著跳
 const loading = ref(true)
 const error = ref('')
 
@@ -62,13 +64,36 @@ const headerTime = computed(() =>
     : '',
 )
 
-// 有示範資料時，在標題旁提醒，避免有人把假資料當成真的
+// 靜態資料超過這個分鐘數沒更新，標籤改成警告（GitHub Actions 正常是每 10～20 分鐘更新）
+const SNAPSHOT_STALE_MINUTES = 60
+
+// 距離上次匯出幾分鐘；不是 static 模式就是 null
+const snapshotAge = computed(() => {
+  const t = Date.parse(snapshotTime.value)
+  return Number.isFinite(t) ? Math.max(0, Math.floor((now.value - t) / 60000)) : null
+})
+const snapshotStale = computed(() => snapshotAge.value !== null && snapshotAge.value >= SNAPSHOT_STALE_MINUTES)
+
+function ageText(minutes) {
+  if (minutes < 1) return '剛剛更新'
+  if (minutes < SNAPSHOT_STALE_MINUTES) return `${minutes} 分鐘前更新`
+  const hours = Math.floor(minutes / 60)
+  return hours < 48 ? `資料已 ${hours} 小時未更新` : `資料已 ${Math.floor(hours / 24)} 天未更新`
+}
+
+// 標題旁的標籤：歷史回放、靜態資料多久前更新、示範資料提醒（避免有人把假資料當成真的）
 const headerTag = computed(() => {
-  if (view.value === 'history') return '歷史回放'
-  if (liveTag.value) return liveTag.value
+  if (view.value === 'history') return { text: '歷史回放', tone: 'warn' }
+  if (snapshotAge.value !== null) {
+    return {
+      text: ageText(snapshotAge.value),
+      tone: snapshotStale.value ? 'warn' : 'info',
+      title: `網頁資料最後更新：${formatDateTime(snapshotTime.value)}`,
+    }
+  }
   const n = stations.value.filter((s) => s.sample).length
-  if (!n) return ''
-  return n === stations.value.length ? '示範資料，非即時資訊' : '部分為示範資料'
+  if (!n) return null
+  return { text: n === stations.value.length ? '示範資料，非即時資訊' : '部分為示範資料', tone: 'warn' }
 })
 
 const notices = computed(() => {
@@ -89,7 +114,8 @@ async function load() {
     const result = await fetchStations()
     liveStations.value = result.stations
     liveNotices.value = result.notices
-    liveTag.value = result.tag ?? ''
+    snapshotTime.value = result.snapshotTime ?? ''
+    now.value = Date.now()
     error.value = ''
     // 歷史資料會隨著更新累積（後端或 GitHub Actions 定時匯出），清掉快取，下次切換範圍時重抓
     historyCache.clear()
@@ -145,12 +171,17 @@ watch(visibleLayers, () => {
 })
 
 let timer = null
+let clock = null
 onMounted(() => {
   load()
   // 靜態模式的檔案也會被 GitHub Actions 定時更新，一樣定時重抓
   timer = setInterval(load, REFRESH_MS)
+  clock = setInterval(() => (now.value = Date.now()), 30 * 1000)
 })
-onBeforeUnmount(() => clearInterval(timer))
+onBeforeUnmount(() => {
+  clearInterval(timer)
+  clearInterval(clock)
+})
 </script>
 
 <template>
@@ -158,7 +189,7 @@ onBeforeUnmount(() => clearInterval(timer))
     <AppHeader
       :stations="stations"
       :latest-update="latestUpdate"
-      :sample-note="headerTag"
+      :tag="headerTag"
       :time-label="view === 'history' ? '資料時間' : '資料更新時間'"
       :time-text="headerTime"
     />
