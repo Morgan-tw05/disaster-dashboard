@@ -9,8 +9,9 @@
 
 ```bash
 npm install
-npm run dev      # 開發模式，瀏覽器開啟終端機顯示的網址
-npm run build    # 建置到 dist/
+npm run dev            # 同時啟動後端（埠 7800）與前端，需要先建好 backend/.venv（見 backend/README.md）
+npm run dev:frontend   # 只啟動前端，搭配 VITE_DATA_MODE=sample 不需要後端
+npm run build          # 建置到 dist/
 ```
 
 ## 目前功能
@@ -69,7 +70,9 @@ src/
 | `water-level` | 水位用 PG2 目前的 `GET /water-level`，雨量與 CCTV 仍是示範資料 |
 | `stations` | 用 PG2 之後提供的 `GET /stations`（已合併好，格式同上表），建議最後走這條 |
 
-同時填 `VITE_API_BASE_URL`（FastAPI 預設 `http://localhost:8000`）。
+同時填 `VITE_API_BASE_URL`：用 `npm run dev` 啟動時後端在 `http://localhost:7800`；自己另外執行 `uvicorn` 則預設是 `http://localhost:8000`。
+
+`stations` 模式下，左側「資料提醒」會依後端 `/status` 顯示哪個來源沒抓到、改用手動檔案、多少測站缺座標；CCTV 圖層預設關閉（約 2300 支公路攝影機）。
 
 ### `water-level` 模式的限制
 

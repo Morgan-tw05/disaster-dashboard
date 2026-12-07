@@ -9,7 +9,11 @@ const props = defineProps({
 })
 const emit = defineEmits(['close'])
 
-const layerLabel = computed(() => (props.station ? LAYERS[props.station.type]?.label ?? '' : ''))
+// 圖層名稱｜縣市；CCTV 沒有縣市資料，就只顯示圖層名稱
+const subtitle = computed(() =>
+  props.station ? [LAYERS[props.station.type]?.label, props.station.county].filter(Boolean).join('｜') : '',
+)
+const fmtRain = (v) => (v == null ? '—' : `${v} mm`)
 const statusKey = computed(() => (props.station && props.station.status in STATUS ? props.station.status : 'offline'))
 const hasTrend = computed(() => Array.isArray(props.station?.trend) && props.station.trend.length > 1)
 </script>
@@ -24,7 +28,7 @@ const hasTrend = computed(() => Array.isArray(props.station?.trend) && props.sta
     <article v-else>
       <header class="head">
         <div>
-          <p class="head__sub">{{ layerLabel }}｜{{ station.county }}</p>
+          <p class="head__sub">{{ subtitle }}</p>
           <h2>{{ station.name }}</h2>
         </div>
         <button class="close" type="button" aria-label="關閉詳情" @click="emit('close')">×</button>
@@ -52,9 +56,18 @@ const hasTrend = computed(() => Array.isArray(props.station?.trend) && props.sta
           <p v-else-if="statusKey === 'offline'">這支攝影機目前離線，無法顯示影像。</p>
           <p v-else>影像來源尚未串接。</p>
         </div>
+        <p v-if="station.streamUrl" class="stream">
+          <a :href="station.streamUrl" target="_blank" rel="noopener noreferrer">開啟即時影像 ↗</a>
+        </p>
       </template>
 
       <dl class="meta">
+        <template v-if="station.type === 'rain'">
+          <dt>10 分鐘雨量</dt>
+          <dd>{{ fmtRain(station.rain10min) }}</dd>
+          <dt>24 小時累積</dt>
+          <dd>{{ fmtRain(station.rain24hr) }}</dd>
+        </template>
         <dt>更新時間</dt>
         <dd>{{ formatTime(station.updateTime) }}</dd>
         <dt>測站代碼</dt>
@@ -178,6 +191,10 @@ h2 {
 .cctv p {
   margin: 0;
   padding: 0 16px;
+}
+.stream {
+  margin: 8px 0 0;
+  font-size: 14px;
 }
 .meta {
   display: grid;

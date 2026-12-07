@@ -8,3 +8,8 @@ __pycache__/
 *.pyc
 .venv/
 .ipynb_checkpoints/
+.vscode
+disaster_data.db*
+# 手動下載的原始資料檔不放進 git
+backend/data/manual/*
+!backend/data/manual/.gitkeep

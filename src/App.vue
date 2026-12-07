@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { fetchStations } from './api/stations'
+import { DATA_MODE, fetchStations } from './api/stations'
 import { REFRESH_MS } from './config'
 import AppHeader from './components/AppHeader.vue'
 import LayerPanel from './components/LayerPanel.vue'
@@ -12,7 +12,8 @@ const notices = ref([])
 const loading = ref(true)
 const error = ref('')
 const selectedId = ref(null)
-const visibleLayers = reactive({ water: true, rain: true, cctv: true })
+// 接後端時 CCTV 是公路局全部約 2300 支公路攝影機，全畫會塞滿地圖也很慢，預設先關閉
+const visibleLayers = reactive({ water: true, rain: true, cctv: DATA_MODE !== 'stations' })
 
 const visibleStations = computed(() => stations.value.filter((s) => visibleLayers[s.type]))
 const selectedStation = computed(() => stations.value.find((s) => s.id === selectedId.value) ?? null)
