@@ -7,7 +7,7 @@ name: Collect water levels
 
 on:
   schedule:
-    - cron: "2,12,22,32,42,52 * * * *" # 每 10 分鐘（避開整點，GitHub 整點最塞）
+    - cron: "3,13,23,33,43,53 * * * *" # 每 10 分鐘（避開整點，GitHub 整點最塞）
   workflow_dispatch:
 
 permissions:
