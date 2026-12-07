@@ -30,6 +30,8 @@ const historyCache = new Map() // days → 歷史資料，切換範圍時不用�
 const selectedId = ref(null)
 // 真實資料的 CCTV 是公路局全部約 2300 支公路攝影機，全畫會塞滿地圖也很慢，預設先關閉
 const visibleLayers = reactive({ water: true, rain: true, cctv: !USES_REAL_DATA })
+// 正常的水位站、雨量站預設不畫在地圖上，只留需要注意的測站（左側可以勾選顯示）
+const showNormal = ref(false)
 
 // 地圖、統計、面板都看這個：即時模式是最新資料，歷史模式是時間軸目前那一格
 const stations = computed(() => {
@@ -37,7 +39,15 @@ const stations = computed(() => {
   return history.value ? frameStations(history.value, frameIndex.value) : []
 })
 
-const visibleStations = computed(() => stations.value.filter((s) => visibleLayers[s.type]))
+// 這個篩選不套用在 CCTV：CCTV 沒有數值，狀態只有正常和離線，套用的話整個圖層都會不見。
+// 目前選取的測站一律保留，歷史時間軸播放到它恢復正常時，標記才不會突然消失
+const visibleStations = computed(() =>
+  stations.value.filter(
+    (s) =>
+      visibleLayers[s.type] &&
+      (showNormal.value || s.status !== 'normal' || s.type === 'cctv' || s.id === selectedId.value),
+  ),
+)
 const selectedStation = computed(() => stations.value.find((s) => s.id === selectedId.value) ?? null)
 
 const latestUpdate = computed(() => {
@@ -160,7 +170,9 @@ onBeforeUnmount(() => clearInterval(timer))
         :layers="visibleLayers"
         :selected-id="selectedId"
         :notices="notices"
+        :show-normal="showNormal"
         @toggle="toggleLayer"
+        @toggle-normal="showNormal = !showNormal"
         @select="selectedId = $event"
       />
 

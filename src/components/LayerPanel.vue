@@ -7,8 +7,9 @@ const props = defineProps({
   layers: { type: Object, required: true },
   selectedId: { type: String, default: null },
   notices: { type: Array, default: () => [] },
+  showNormal: { type: Boolean, default: false },
 })
-const emit = defineEmits(['toggle', 'select'])
+const emit = defineEmits(['toggle', 'select', 'toggle-normal'])
 
 const countByType = computed(() => {
   const c = Object.fromEntries(Object.keys(LAYERS).map((k) => [k, 0]))
@@ -17,6 +18,11 @@ const countByType = computed(() => {
   }
   return c
 })
+
+// 「顯示正常的測站」影響的數量（CCTV 不受這個選項影響，見 App.vue）
+const normalCount = computed(
+  () => props.stations.filter((s) => s.status === 'normal' && s.type !== 'cctv').length,
+)
 
 // 需關注 = 警戒或注意，且所屬圖層目前是開啟的；警戒排在前面
 const attentionList = computed(() =>
@@ -36,6 +42,17 @@ const attentionList = computed(() =>
         <span class="layer__name">{{ meta.label }}</span>
         <span class="layer__count">{{ countByType[key] }}</span>
       </label>
+    </section>
+
+    <section>
+      <h2>篩選</h2>
+      <label class="layer">
+        <input type="checkbox" :checked="showNormal" @change="emit('toggle-normal')" />
+        <span class="layer__icon"><span class="dot dot--normal"></span></span>
+        <span class="layer__name">顯示正常的測站</span>
+        <span class="layer__count">{{ normalCount }}</span>
+      </label>
+      <p class="hint">預設只畫出警戒、注意、離線等測站（CCTV 除外）。</p>
     </section>
 
     <section>
@@ -108,8 +125,21 @@ h2 {
   font-size: 12px;
   font-weight: 700;
 }
+.layer__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+}
 .layer__name {
   flex: 1;
+}
+.hint {
+  margin: 4px 6px 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
 }
 .layer__count {
   color: var(--muted);
