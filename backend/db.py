@@ -295,7 +295,8 @@ def meta_map(conn, kind):
 
 
 # 趨勢圖用：每個測站最近幾筆（舊到新）。表名與欄位是固定白名單，不來自使用者輸入。
-_TREND = {"water": ("water_levels", "water_level"), "rain": ("rainfall", "rain_1hr")}
+# 趨勢圖畫哪個數值。雨量畫 24 小時累積：網頁上雨量站的大字是 24 小時累積，狀態也主要依它判斷
+_TREND = {"water": ("water_levels", "water_level"), "rain": ("rainfall", "rain_24hr")}
 
 
 def recent_values(conn, kind, limit=12):

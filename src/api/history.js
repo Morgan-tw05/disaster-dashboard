@@ -44,7 +44,8 @@ export function frameStations(history, index) {
       updateTime: time,
       timeText,
       history: true,
-      trend: s.values,
+      // 雨量站的大字和趨勢圖都是 24 小時累積（見 utils.js 的 mainReading）
+      trend: s.rain24hr ?? s.values,
       trendIndex: index,
       trendCaption,
     }

@@ -260,6 +260,16 @@ class TestImportAndBuild(Base):
         self.assertEqual(by["W-OK"]["value"], 686.0)   # 取最新一筆
         self.assertNotIn("trend", by["W-HI"])          # 只有一筆不給趨勢
 
+    def test_rain_trend_is_24hr(self):
+        importer.refresh_all()
+        with db.connect() as conn:  # 雨停了（1 小時 0），24 小時累積還在
+            db.upsert_rain(conn, [("R-WATCH", "雨一", "2026-11-30T16:30:00+08:00", 0.0, 0.0, 88.0)])
+        now = datetime(2026, 11, 30, 16, 35, tzinfo=TW)
+        by = {s["id"]: s for s in svc.build_stations(["rain"], now=now)[0]}
+        r = by["R-WATCH"]
+        self.assertEqual(r["trend"], [50.0, 88.0])  # 趨勢圖畫 24 小時累積，不是 1 小時雨量
+        self.assertEqual((r["value"], r["rain24hr"], r["status"]), (0.0, 88.0, "watch"))
+
     def test_prune_old_history(self):
         importer.refresh_all()
         with db.connect() as conn:

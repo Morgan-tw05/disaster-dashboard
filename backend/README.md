@@ -118,7 +118,7 @@ python tools/build_water_meta.py     # 下載並轉換，輸出 data/water_stati
 | `GET /cctv` | 公路局 CCTV 清單，可加 `?limit=` |
 
 `/stations` 每筆：`id, type, name, county, lat, lng, value, unit, status, updateTime`。
-水位、雨量另有 `trend`（最近數筆，由累積的歷史資料產生，剛啟動時沒有）；雨量另有 `rain10min`、`rain24hr`；CCTV 另有 `imageUrl`、`streamUrl`。
+水位、雨量另有 `trend`（最近數筆，由累積的歷史資料產生，剛啟動時沒有；雨量是 24 小時累積雨量）；雨量另有 `rain10min`、`rain24hr`；CCTV 另有 `imageUrl`、`streamUrl`。
 
 ## 歷史資料
 

@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { LAYERS, STATUS } from '../config'
-import { formatTime } from '../utils'
+import { formatTime, mainReading } from '../utils'
 import Sparkline from './Sparkline.vue'
 
 const props = defineProps({
@@ -13,13 +13,19 @@ const emit = defineEmits(['close'])
 const subtitle = computed(() =>
   props.station ? [LAYERS[props.station.type]?.label, props.station.county].filter(Boolean).join('｜') : '',
 )
-const fmtRain = (v) => (v == null ? '—' : `${v} mm`)
+const fmtRain = (v, unit = 'mm') => (v == null ? '—' : `${v} ${unit}`)
+const reading = computed(() => (props.station ? mainReading(props.station) : null))
 const statusKey = computed(() => (props.station && props.station.status in STATUS ? props.station.status : 'offline'))
 // 至少要兩個有數值的點才畫趨勢（歷史資料裡沒資料的時間點是 null）
 const hasTrend = computed(
   () => Array.isArray(props.station?.trend) && props.station.trend.filter((v) => typeof v === 'number').length > 1,
 )
-const trendCaption = computed(() => props.station?.trendCaption ?? `最近 ${props.station?.trend?.length} 筆資料`)
+const trendCaption = computed(() => {
+  const s = props.station
+  if (!s) return ''
+  const caption = s.trendCaption ?? `最近 ${s.trend?.length} 筆資料`
+  return s.type === 'rain' ? `${caption}（24 小時累積雨量）` : caption
+})
 </script>
 
 <template>
@@ -44,9 +50,12 @@ const trendCaption = computed(() => props.station?.trendCaption ?? `最近 ${pro
       </p>
 
       <template v-if="station.type !== 'cctv'">
-        <p class="value">
-          <strong>{{ station.value ?? '—' }}</strong>
-          <span>{{ station.unit }}</span>
+        <p v-if="reading.label" class="value-label">
+          {{ reading.label }}{{ station.history ? '（時段最高）' : '' }}
+        </p>
+        <p :class="['value', { 'value--labelled': reading.label }]">
+          <strong>{{ reading.value ?? '—' }}</strong>
+          <span>{{ reading.unit }}</span>
         </p>
         <Sparkline
           v-if="hasTrend"
@@ -75,12 +84,12 @@ const trendCaption = computed(() => props.station?.trendCaption ?? `最近 ${pro
 
       <dl class="meta">
         <template v-if="station.type === 'rain'">
+          <dt>{{ station.history ? '1 小時雨量（時段最高）' : '1 小時雨量' }}</dt>
+          <dd>{{ fmtRain(station.value, 'mm/hr') }}</dd>
           <template v-if="!station.history">
             <dt>10 分鐘雨量</dt>
             <dd>{{ fmtRain(station.rain10min) }}</dd>
           </template>
-          <dt>{{ station.history ? '24 小時累積（時段最高）' : '24 小時累積' }}</dt>
-          <dd>{{ fmtRain(station.rain24hr) }}</dd>
         </template>
         <dt>{{ station.history ? '時間' : '更新時間' }}</dt>
         <dd>{{ station.timeText ?? formatTime(station.updateTime) }}</dd>
@@ -170,6 +179,14 @@ h2 {
   align-items: baseline;
   gap: 8px;
   margin: 16px 0 8px;
+}
+.value-label {
+  margin: 16px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.value--labelled {
+  margin-top: 4px;
 }
 .value strong {
   font-size: 44px;

@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { DATA_MODE, fetchStations } from './api/stations'
 import { HISTORY_ENABLED, bucketLabel, fetchHistory, formatFrame, frameStations } from './api/history'
-import { REFRESH_MS } from './config'
+import { RAIN_RULES, REFRESH_MS, STALE_MINUTES } from './config'
 import { formatDateTime } from './utils'
 import AppHeader from './components/AppHeader.vue'
 import LayerPanel from './components/LayerPanel.vue'
@@ -96,7 +96,29 @@ const headerTag = computed(() => {
   return { text: n === stations.value.length ? '示範資料，非即時資訊' : '部分為示範資料', tone: 'warn' }
 })
 
-const notices = computed(() => {
+// 狀態的判斷標準，放在「資料提醒」最後，只列畫面上有的測站類型
+const ruleNotices = computed(() => {
+  const types = new Set(stations.value.map((s) => s.type))
+  const R = RAIN_RULES
+  const rules = []
+  if (types.has('rain')) {
+    rules.push(
+      `雨量判斷標準：24 小時累積 ≥ ${R.alert24hr} mm 為「警戒」（氣象署豪雨標準）；` +
+        `24 小時累積 ≥ ${R.watch24hr} mm 或 1 小時 ≥ ${R.watch1hr} mm 為「注意」（大雨標準）。` +
+        '雨停後 24 小時累積可能還很高，所以 1 小時雨量是 0 也可能是「注意」。',
+    )
+  }
+  if (types.has('water')) {
+    rules.push('水位判斷標準：達三級警戒水位為「注意」，達二級或一級警戒水位為「警戒」；水利署沒有訂警戒水位的站標為「未設警戒值」。')
+  }
+  if (view.value === 'live' && (types.has('rain') || types.has('water'))) {
+    rules.push(`超過 ${STALE_MINUTES} 分鐘沒有更新的測站標為「離線」。`)
+  }
+  return rules
+})
+
+// 資料來源的狀況：即時模式是後端或匯出檔給的提醒，歷史模式是時間軸的說明
+const sourceNotices = computed(() => {
   if (view.value === 'live') return liveNotices.value
   const list = []
   if (history.value) {
@@ -108,6 +130,8 @@ const notices = computed(() => {
   list.push('CCTV 沒有歷史資料。')
   return list
 })
+
+const notices = computed(() => [...sourceNotices.value, ...ruleNotices.value])
 
 async function load() {
   try {

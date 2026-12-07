@@ -62,7 +62,8 @@ src/
 | `unit` | string | 單位，例如 `m`、`mm/hr` |
 | `status` | `normal` \| `watch` \| `alert` \| `unknown` \| `offline` | 狀態。`unknown` 表示沒有警戒值、無法判斷；`offline` 表示資料過期或缺漏 |
 | `updateTime` | string | ISO 8601 時間，例如 `2026-11-23T14:10:00+08:00` |
-| `trend` | number[]（選填） | 近期數值，由舊到新，用於趨勢圖 |
+| `trend` | number[]（選填） | 近期數值，由舊到新，用於趨勢圖。雨量站是 24 小時累積雨量 |
+| `rain10min`、`rain24hr` | number \| null（雨量站） | 10 分鐘、24 小時累積雨量（mm）。雨量站的 `value` 是 1 小時雨量；詳情的大字和需關注清單顯示 `rain24hr`，因為狀態主要依它判斷 |
 | `imageUrl` | string \| null（選填） | CCTV 影像網址 |
 
 ## 接上後端 API

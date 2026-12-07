@@ -33,3 +33,6 @@ export const REFRESH_MS = 5 * 60 * 1000
 // 水位站超過這個分鐘數沒更新就視為離線
 // （水利署即時水位最快每 10 分鐘更新一次，且可能因傳輸中斷而停更）
 export const STALE_MINUTES = 60
+
+// 雨量狀態的門檻（mm），只用來在「資料提醒」說明判斷標準；實際判斷在後端，數字要和 backend/config.py 一致
+export const RAIN_RULES = { watch1hr: 40, watch24hr: 80, alert24hr: 200 }

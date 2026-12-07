@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { LAYERS, STATUS } from '../config'
+import { mainReading } from '../utils'
 
 const props = defineProps({
   stations: { type: Array, default: () => [] },
@@ -72,7 +73,7 @@ const attentionList = computed(() =>
           <button type="button" :class="{ 'is-active': s.id === selectedId }" @click="emit('select', s.id)">
             <span :class="['dot', `dot--${s.status}`]"></span>
             <span class="attention__name">{{ s.name }}</span>
-            <span class="attention__value">{{ s.value }} {{ s.unit }}</span>
+            <span class="attention__value">{{ mainReading(s).value ?? '—' }} {{ mainReading(s).unit }}</span>
           </button>
         </li>
       </ul>
@@ -134,6 +135,7 @@ h2 {
 }
 .layer__name {
   flex: 1;
+  white-space: nowrap;
 }
 .hint {
   margin: 4px 6px 0;
@@ -205,6 +207,7 @@ h2 {
   color: var(--muted);
   font-size: 13px;
   line-height: 1.7;
+  overflow-wrap: anywhere; /* 檔案路徑這種長字串也要能換行，不然面板會出現橫向捲軸 */
 }
 .notices li + li {
   margin-top: 6px;
