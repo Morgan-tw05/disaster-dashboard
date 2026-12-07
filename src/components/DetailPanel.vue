@@ -1,13 +1,34 @@
 <script setup>
-import { computed } from 'vue'
-import { LAYERS, STATUS } from '../config'
-import { formatTime, mainReading } from '../utils'
+import { computed, ref, watch } from 'vue'
+import { CCTV_NEARBY_KM, CCTV_NEARBY_MAX, LAYERS, STATUS } from '../config'
+import { distanceKm, formatTime, mainReading } from '../utils'
+import CctvView from './CctvView.vue'
 import Sparkline from './Sparkline.vue'
 
 const props = defineProps({
   station: { type: Object, default: null },
+  cameras: { type: Array, default: () => [] }, // 有影像的 CCTV，用來找測站附近的攝影機
 })
 const emit = defineEmits(['close'])
+
+// 水位站、雨量站附近的 CCTV，由近到遠
+const nearby = computed(() => {
+  const s = props.station
+  if (!s || s.type === 'cctv') return []
+  return props.cameras
+    .map((c) => ({ ...c, distance: distanceKm(s, c) }))
+    .filter((c) => c.distance <= CCTV_NEARBY_KM)
+    .sort((a, b) => a.distance - b.distance)
+    .slice(0, CCTV_NEARBY_MAX)
+})
+// 目前顯示哪一支；換測站時回到最近的那支
+const cameraId = ref(null)
+watch(
+  () => props.station?.id,
+  () => (cameraId.value = null),
+)
+const camera = computed(() => nearby.value.find((c) => c.id === cameraId.value) ?? nearby.value[0] ?? null)
+const fmtKm = (km) => (km < 1 ? `${Math.round(km * 1000)} 公尺` : `${km.toFixed(1)} 公里`)
 
 // 圖層名稱｜縣市；CCTV 沒有縣市資料，就只顯示圖層名稱
 const subtitle = computed(() =>
@@ -69,16 +90,36 @@ const trendCaption = computed(() => {
         <p v-else-if="statusKey === 'unknown'" class="hint">
           水利署沒有為這個測站訂定警戒水位，所以只顯示水位和趨勢，無法判斷是否達到警戒。
         </p>
+
+        <section class="nearby">
+          <h3>附近的 CCTV</h3>
+          <p v-if="!camera" class="nearby__empty">{{ CCTV_NEARBY_KM }} 公里內沒有公路局的 CCTV。</p>
+          <template v-else>
+            <CctvView :camera="camera" />
+            <!-- 只有一支時直接寫名稱；有好幾支時，清單裡標起來的就是目前這支 -->
+            <p v-if="nearby.length === 1" class="nearby__name">{{ camera.name }}・距離 {{ fmtKm(camera.distance) }}</p>
+            <ul v-else class="nearby__list" aria-label="切換附近的攝影機">
+              <li v-for="c in nearby" :key="c.id">
+                <button type="button" :aria-pressed="c.id === camera.id" @click="cameraId = c.id">
+                  {{ c.name }}<span>{{ fmtKm(c.distance) }}</span>
+                </button>
+              </li>
+            </ul>
+            <p class="nearby__note">
+              公路局的道路攝影機，不一定拍得到河道。{{ station.history ? '影像是現在的畫面，不是時間軸上的時間點。' : '' }}
+            </p>
+          </template>
+        </section>
       </template>
 
       <template v-else>
-        <div class="cctv">
-          <img v-if="station.imageUrl && statusKey !== 'offline'" :src="station.imageUrl" :alt="`${station.name} 即時影像`" />
-          <p v-else-if="statusKey === 'offline'">這支攝影機目前離線，無法顯示影像。</p>
+        <CctvView v-if="(station.imageUrl || station.streamUrl) && statusKey !== 'offline'" class="cctv-main" :camera="station" />
+        <div v-else class="cctv">
+          <p v-if="statusKey === 'offline'">這支攝影機目前離線，無法顯示影像。</p>
           <p v-else>影像來源尚未串接。</p>
         </div>
         <p v-if="station.streamUrl" class="stream">
-          <a :href="station.streamUrl" target="_blank" rel="noopener noreferrer">開啟即時影像 ↗</a>
+          <a :href="station.streamUrl" target="_blank" rel="noopener noreferrer">在新分頁開啟即時影像 ↗</a>
         </p>
       </template>
 
@@ -214,10 +255,63 @@ h2 {
   text-align: center;
   overflow: hidden;
 }
-.cctv img {
+.cctv-main {
+  margin-top: 16px;
+}
+.nearby {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.nearby h3 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.nearby__empty,
+.nearby__note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.nearby__note {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.nearby__name {
+  margin: 8px 0 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+.nearby__list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.nearby__list button {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
   width: 100%;
-  height: 100%;
-  object-fit: cover;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.nearby__list button:hover {
+  background: var(--hover);
+}
+.nearby__list button[aria-pressed='true'] {
+  border-color: var(--navy);
+  background: var(--hover);
+}
+.nearby__list span {
+  flex: none;
+  color: var(--muted);
 }
 .cctv p {
   margin: 0;

@@ -41,6 +41,11 @@ const stations = computed(() => {
   return history.value ? frameStations(history.value, frameIndex.value) : []
 })
 
+// 有影像的 CCTV，詳情面板用來找測站附近的攝影機。CCTV 沒有歷史，歷史模式也用最新資料裡的
+const cameras = computed(() =>
+  liveStations.value.filter((s) => s.type === 'cctv' && s.status !== 'offline' && (s.imageUrl || s.streamUrl)),
+)
+
 // 這個篩選不套用在 CCTV：CCTV 沒有數值，狀態只有正常和離線，套用的話整個圖層都會不見。
 // 目前選取的測站一律保留，歷史時間軸播放到它恢復正常時，標記才不會突然消失
 const visibleStations = computed(() =>
@@ -252,7 +257,7 @@ onBeforeUnmount(() => {
         />
       </section>
 
-      <DetailPanel class="layout__detail" :station="selectedStation" @close="selectedId = null" />
+      <DetailPanel class="layout__detail" :station="selectedStation" :cameras="cameras" @close="selectedId = null" />
     </main>
   </div>
 </template>

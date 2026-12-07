@@ -5,6 +5,15 @@ export function mainReading(station) {
   return { value: station.value ?? null, unit: station.unit, label: '' }
 }
 
+// 兩點的地表距離（公里）
+export function distanceKm(a, b) {
+  const rad = (d) => (d * Math.PI) / 180
+  const dLat = rad(b.lat - a.lat)
+  const dLng = rad(b.lng - a.lng)
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2
+  return 6371 * 2 * Math.asin(Math.sqrt(h))
+}
+
 export function formatTime(iso) {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return '—'
