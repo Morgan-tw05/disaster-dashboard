@@ -172,7 +172,7 @@ push 後 `deploy.yml` 會先跑一次。之後可以在 repo 的 Actions 頁面�
 
 ### 注意
 
-- 水位站要有座標才會顯示：先用 `backend/tools/build_water_meta.py` 產生 `backend/data/water_station_meta.json`，再 commit。
+- 水位站要有座標才會顯示，座標放在 `backend/data/water_station_meta.json`。水利署新增測站、網頁提醒「缺少座標」的數量變多時，在 `backend` 資料夾執行 `.venv\Scripts\python.exe tools\build_water_meta.py` 重新產生（要在台灣的網路），再 commit。
 - 公開 repo 連續 60 天沒有 commit，GitHub 會自動停用排程（會寄信通知），到 Actions 頁面重新啟用即可。
 - 想在本機看 GitHub Pages 的樣子：執行 `npm run export-data`，把 `.env` 的 `VITE_DATA_MODE` 改成 `static`，再執行 `npm run dev:frontend`。
 

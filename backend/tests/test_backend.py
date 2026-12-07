@@ -562,6 +562,71 @@ class TestBuildWaterMetaTool(unittest.TestCase):
         self.assertEqual((res["B1"]["lat"], res["B1"]["lng"]), (24.2, 121.3))
         shutil.rmtree(tmp)
 
+    @staticmethod
+    def wra_station(code, name, lat, lng, state="現存", basin="1140", address="台北市中山區", l1="", l2="", l3=""):
+        """水利署「河川水位測站站況」的格式（欄位名稱依實際下載的資料）。"""
+        x, y = TestTM2.forward(lat, lng)
+        return {
+            "observatoryidentifier": code, "observatoryname": name, "observationstatus": state,
+            "affiliatedbasin": basin, "locationaddress": address, "locationbytwd97_xy": f"{x:.2f} {y:.2f}",
+            "alertlevel1": l1, "alertlevel2": l2, "alertlevel3": l3,
+        }
+
+    def test_wra_station_format(self):
+        tmp = Path(tempfile.mkdtemp())
+        s = self.wra_station
+        data = [
+            s("3132020RV1140H001", "甲橋", 25.05, 121.50, address="台北縣三峽鎮", l1="8.5", l2="6.7"),
+            s("3132020RV1140H002", "乙橋", 25.07, 121.52, address="高雄縣旗山鎮"),
+            s("3132020RV1140H003", "丙橋", 25.00, 121.53, address="苗粟縣獅潭鄉"),
+            # 地址在臺北，座標卻填成臺南：離同流域的其他站太遠，要拿掉座標
+            s("3132020RV1140H052", "中正橋", 23.02, 120.22),
+            # 同一個站號：已廢的舊站排在後面，不能蓋掉現存的
+            s("3132020RV1140H004", "新站", 25.03, 121.51, l1="5"),
+            s("3132011RV1140H004", "舊站", 24.00, 121.00, state="已廢"),
+            {"observatoryidentifier": "3132020RV1140H005", "observatoryname": "沒座標", "locationbytwd97_xy": ""},
+        ]
+        src, out = tmp / "in.json", tmp / "out.json"
+        src.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        text = self.run_tool([str(src), "--out", str(out)])
+        res = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(k for k in res if not k.startswith("_")),
+                         ["1140H001", "1140H002", "1140H003", "1140H004", "1140H005", "1140H052"])
+        a = res["1140H001"]
+        self.assertAlmostEqual(a["lat"], 25.05, places=5)
+        self.assertAlmostEqual(a["lng"], 121.50, places=5)
+        self.assertEqual(a["alertLevels"], {"l1": 8.5, "l2": 6.7})
+        # 舊縣名、錯字換成現在的縣市名稱
+        self.assertEqual([res[k]["county"] for k in ("1140H001", "1140H002", "1140H003", "1140H052")],
+                         ["新北市", "高雄市", "苗栗縣", "臺北市"])
+        self.assertNotIn("lat", res["1140H052"])
+        self.assertIn("1140H052 中正橋", text)
+        self.assertEqual(res["1140H004"]["name"], "新站")
+        self.assertAlmostEqual(res["1140H004"]["lat"], 25.03, places=5)
+        self.assertNotIn("lat", res["1140H005"])
+        self.assertIn("有座標：4", text)
+        shutil.rmtree(tmp)
+
+    def test_download_without_file(self):
+        tmp = Path(tempfile.mkdtemp())
+        out = tmp / "out.json"
+        body = json.dumps([self.wra_station("3132020RV1010H001", "金山", 25.22, 121.64)]).encode("utf-8")
+        res = unittest.mock.MagicMock()
+        res.read.return_value = body
+        res.__enter__.return_value = res
+        with unittest.mock.patch.object(bwm.urllib.request, "urlopen", return_value=res) as urlopen:
+            self.run_tool(["--out", str(out)])
+        self.assertEqual(urlopen.call_args.args[0].full_url, bwm.STATION_URL)
+        self.assertIn("1010H001", json.loads(out.read_text(encoding="utf-8")))
+        # 連不上（例如在國外被擋）時，結束並說明原因，不會寫出空的檔案
+        out.unlink()
+        with unittest.mock.patch.object(bwm.urllib.request, "urlopen", side_effect=ConnectionResetError("reset")):
+            with self.assertRaises(SystemExit) as cm:
+                self.run_tool(["--out", str(out)])
+        self.assertIn("台灣的網路", str(cm.exception.code))
+        self.assertFalse(out.exists())
+        shutil.rmtree(tmp)
+
 
 if __name__ == "__main__":
     unittest.main()

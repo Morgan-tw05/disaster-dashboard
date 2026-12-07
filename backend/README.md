@@ -79,16 +79,17 @@ PG2 的 notebook 在 Colab 上跑時，水利署回傳 `Request Rejected`，公�
 
 水利署即時水位只有站號、時間、水位，**沒有名稱、座標與警戒水位**。沒有座標的水位站不會出現在 `/stations`，`/status` 的 `coverage.water.no_coords` 會顯示有幾個被略過。
 
-解法：到政府資料開放平臺下載水利署「河川水位測站站況」資料集（JSON 或 CSV），再轉換：
+解法：用工具從水利署「[河川水位測站站況](https://data.gov.tw/dataset/22227)」產生，再 commit。**要在台灣的網路執行**（水利署會擋國外連線）：
 
 ```
-python tools/build_water_meta.py 下載的檔案.json --show-fields   # 先看有哪些欄位
-python tools/build_water_meta.py 下載的檔案.json                  # 轉換，輸出 data/water_station_meta.json
+python tools/build_water_meta.py     # 下載並轉換，輸出 data/water_station_meta.json
 ```
 
-- 欄位名稱我沒辦法連線確認，工具先用常見名稱自動比對。對不到時，用 `--show-fields` 看實際欄位，再用 `--id-field`、`--lat-field`、`--lng-field`、`--l1-field` 等參數指定
-- 只有 TWD97 TM2 座標時用 `--x-field`、`--y-field`，工具會轉成經緯度（只支援台灣本島的 121 度帶，澎湖、金門、馬祖需另外處理）
-- 轉完請隨機抽幾個站，用 Google 地圖確認位置合理
+- 站況資料不定期更新，水利署新增測站、或網頁提醒「缺少座標」的數量變多時，再執行一次
+- 2026/12 實測：即時水位約 345 站，約 330 站可以顯示。其餘是站況資料沒有座標（11 站）或沒有這個站號（4 站）
+- 站況代碼是「機關代碼 + RV + 站號」（例如 `3132020RV1010H001`），工具會取出即時水位用的站號；座標是 TWD97 TM2，工具會轉成經緯度（只支援台灣本島的 121 度帶）
+- 原始資料有少數座標填錯（例如臺北的中正橋被填成臺南的位置）。離同流域其他站超過 100 公里的，工具會拿掉座標並列出來，不會畫在錯的地方
+- 也可以用自己下載的檔案：`python tools/build_water_meta.py 檔案.json`。換成其他來源、欄位對不到時，用 `--show-fields` 看實際欄位，再用 `--id-field`、`--xy-field`、`--l1-field` 等參數指定（完整說明見 `--help`）
 
 `water_station_meta.json` 格式（也可手動編輯）：
 
