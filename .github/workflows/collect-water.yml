@@ -27,7 +27,9 @@ jobs:
     steps:
       - name: 下載水利署即時水位（Windows）
         if: runner.os == 'Windows'
-        shell: powershell
+        # 電腦的執行原則是 AllSigned 等設定時，預設的 shell: powershell 會拒絕執行 runner 產生的暫存腳本（沒有數位簽章）。
+        # 只對這個步驟用 Bypass，不用改整台電腦的設定
+        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". '{0}'"
         run: |
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
