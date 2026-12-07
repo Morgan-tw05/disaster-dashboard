@@ -55,9 +55,17 @@ input:focus-visible {
   grid-template-columns: 280px minmax(0, 1fr) 340px;
 }
 
+/* 地圖區：上面是地圖，下面是時間軸（有歷史資料時） */
 .layout__map {
-  position: relative;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  min-height: 0;
+}
+
+.map-area {
+  position: relative;
+  flex: 1;
   min-height: 0;
 }
 

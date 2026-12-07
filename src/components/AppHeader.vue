@@ -7,6 +7,8 @@ const props = defineProps({
   stations: { type: Array, default: () => [] },
   latestUpdate: { type: String, default: '' },
   sampleNote: { type: String, default: '' },
+  timeLabel: { type: String, default: '資料更新時間' },
+  timeText: { type: String, default: '' }, // 已格式化的時間（歷史模式用），有給就不用 latestUpdate
 })
 
 const counts = computed(() => {
@@ -38,7 +40,7 @@ const chips = computed(() =>
       </li>
     </ul>
 
-    <p class="header__time">資料更新時間：{{ latestUpdate ? formatTime(latestUpdate) : '—' }}</p>
+    <p class="header__time">{{ timeLabel }}：{{ timeText || (latestUpdate ? formatTime(latestUpdate) : '—') }}</p>
   </header>
 </template>
 

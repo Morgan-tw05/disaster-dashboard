@@ -1,19 +1,41 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { DATA_MODE, fetchStations } from './api/stations'
+import { HISTORY_ENABLED, bucketLabel, fetchHistory, formatFrame, frameStations } from './api/history'
 import { REFRESH_MS } from './config'
 import AppHeader from './components/AppHeader.vue'
 import LayerPanel from './components/LayerPanel.vue'
 import MapView from './components/MapView.vue'
 import DetailPanel from './components/DetailPanel.vue'
+import TimelineBar from './components/TimelineBar.vue'
 
-const stations = ref([])
-const notices = ref([])
+const USES_REAL_DATA = DATA_MODE === 'stations' || DATA_MODE === 'static'
+
+// ---- 即時（最新）資料 ----
+const liveStations = ref([])
+const liveNotices = ref([])
+const liveTag = ref('')
 const loading = ref(true)
 const error = ref('')
+
+// ---- 歷史時間軸 ----
+const view = ref('live') // 'live' | 'history'
+const historyDays = ref(7)
+const history = ref(null)
+const frameIndex = ref(0)
+const historyLoading = ref(false)
+const historyError = ref('')
+const historyCache = new Map() // days → 歷史資料，切換範圍時不用重抓
+
 const selectedId = ref(null)
-// 接後端時 CCTV 是公路局全部約 2300 支公路攝影機，全畫會塞滿地圖也很慢，預設先關閉
-const visibleLayers = reactive({ water: true, rain: true, cctv: DATA_MODE !== 'stations' })
+// 真實資料的 CCTV 是公路局全部約 2300 支公路攝影機，全畫會塞滿地圖也很慢，預設先關閉
+const visibleLayers = reactive({ water: true, rain: true, cctv: !USES_REAL_DATA })
+
+// 地圖、統計、面板都看這個：即時模式是最新資料，歷史模式是時間軸目前那一格
+const stations = computed(() => {
+  if (view.value === 'live') return liveStations.value
+  return history.value ? frameStations(history.value, frameIndex.value) : []
+})
 
 const visibleStations = computed(() => stations.value.filter((s) => visibleLayers[s.type]))
 const selectedStation = computed(() => stations.value.find((s) => s.id === selectedId.value) ?? null)
@@ -23,25 +45,83 @@ const latestUpdate = computed(() => {
   return times.length ? new Date(Math.max(...times)).toISOString() : ''
 })
 
+// 歷史模式顯示時間軸目前那一格的時間（每天一格時只顯示日期）
+const headerTime = computed(() =>
+  view.value === 'history' && history.value?.frames.length
+    ? formatFrame(history.value, history.value.frames[frameIndex.value])
+    : '',
+)
+
 // 有示範資料時，在標題旁提醒，避免有人把假資料當成真的
-const sampleNote = computed(() => {
+const headerTag = computed(() => {
+  if (view.value === 'history') return '歷史回放'
+  if (liveTag.value) return liveTag.value
   const n = stations.value.filter((s) => s.sample).length
   if (!n) return ''
   return n === stations.value.length ? '示範資料，非即時資訊' : '部分為示範資料'
 })
 
+const notices = computed(() => {
+  if (view.value === 'live') return liveNotices.value
+  const list = []
+  if (history.value) {
+    list.push(
+      `時間軸${bucketLabel(history.value.bucketMinutes)}一格，顯示該時段內的最高值與依此判斷的狀態。`,
+      '只有有爬到資料的時段才有紀錄；沒資料的測站畫成離線。',
+    )
+  }
+  list.push('CCTV 沒有歷史資料。')
+  return list
+})
+
 async function load() {
   try {
     const result = await fetchStations()
-    stations.value = result.stations
-    notices.value = result.notices
+    liveStations.value = result.stations
+    liveNotices.value = result.notices
+    liveTag.value = result.tag ?? ''
     error.value = ''
+    // 歷史資料會隨著更新累積（後端或 GitHub Actions 定時匯出），清掉快取，下次切換範圍時重抓
+    historyCache.clear()
   } catch (e) {
     error.value = e.message || '無法取得測站資料，請稍後再試'
   } finally {
     loading.value = false
   }
 }
+
+let historyRequest = 0 // 快速切換範圍時，只採用最後一次的結果
+async function loadHistory() {
+  const days = historyDays.value
+  const request = ++historyRequest
+  historyError.value = ''
+  if (historyCache.has(days)) {
+    showHistory(historyCache.get(days))
+    return
+  }
+  historyLoading.value = true
+  try {
+    const data = await fetchHistory(days)
+    if (request !== historyRequest) return
+    historyCache.set(days, data)
+    showHistory(data)
+  } catch (e) {
+    if (request !== historyRequest) return
+    history.value = null
+    historyError.value = e.message || '無法取得歷史資料，請稍後再試'
+  } finally {
+    if (request === historyRequest) historyLoading.value = false
+  }
+}
+
+function showHistory(data) {
+  history.value = data
+  frameIndex.value = Math.max(0, data.frames.length - 1) // 從最新的時間點開始
+}
+
+watch([view, historyDays], () => {
+  if (view.value === 'history') loadHistory()
+})
 
 function toggleLayer(key) {
   visibleLayers[key] = !visibleLayers[key]
@@ -57,6 +137,7 @@ watch(visibleLayers, () => {
 let timer = null
 onMounted(() => {
   load()
+  // 靜態模式的檔案也會被 GitHub Actions 定時更新，一樣定時重抓
   timer = setInterval(load, REFRESH_MS)
 })
 onBeforeUnmount(() => clearInterval(timer))
@@ -64,7 +145,13 @@ onBeforeUnmount(() => clearInterval(timer))
 
 <template>
   <div class="app">
-    <AppHeader :stations="stations" :latest-update="latestUpdate" :sample-note="sampleNote" />
+    <AppHeader
+      :stations="stations"
+      :latest-update="latestUpdate"
+      :sample-note="headerTag"
+      :time-label="view === 'history' ? '資料時間' : '資料更新時間'"
+      :time-text="headerTime"
+    />
 
     <main class="layout">
       <LayerPanel
@@ -78,12 +165,24 @@ onBeforeUnmount(() => clearInterval(timer))
       />
 
       <section class="layout__map" aria-label="地圖">
-        <MapView :stations="visibleStations" :selected-id="selectedId" @select="selectedId = $event" />
-        <div v-if="loading" class="map-note">正在載入測站資料…</div>
-        <div v-else-if="error" class="map-note map-note--error">
-          <p>{{ error }}</p>
-          <button type="button" @click="load">重新載入</button>
+        <div class="map-area">
+          <MapView :stations="visibleStations" :selected-id="selectedId" @select="selectedId = $event" />
+          <div v-if="view === 'live' && loading" class="map-note">正在載入測站資料…</div>
+          <div v-else-if="view === 'live' && error" class="map-note map-note--error">
+            <p>{{ error }}</p>
+            <button type="button" @click="load">重新載入</button>
+          </div>
         </div>
+        <TimelineBar
+          v-if="HISTORY_ENABLED"
+          v-model:view="view"
+          v-model:days="historyDays"
+          v-model:index="frameIndex"
+          :history="history"
+          :loading="historyLoading"
+          :error="historyError"
+          :live-label="DATA_MODE === 'static' ? '最新' : '即時'"
+        />
       </section>
 
       <DetailPanel class="layout__detail" :station="selectedStation" @close="selectedId = null" />

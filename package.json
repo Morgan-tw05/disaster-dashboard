@@ -7,6 +7,7 @@
     "dev": "concurrently -k -n api,web \"npm run dev:backend\" \"wait-on --timeout 60000 http-get://127.0.0.1:7800/ && vite\"",
     "dev:frontend": "vite",
     "dev:backend": "cd backend && .venv\\Scripts\\python.exe -m uvicorn main:app --reload --port 7800",
+    "export-data": "cd backend && .venv\\Scripts\\python.exe tools/export_static.py",
     "build": "vite build",
     "preview": "vite preview"
   },

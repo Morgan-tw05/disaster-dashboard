@@ -43,7 +43,12 @@ uvicorn main:app --reload
 | `CORS_ORIGINS` | 允許呼叫後端的前端網址（逗號分隔）。本機 localhost 不用填 |
 | `REFRESH_MINUTES` | 自動更新間隔，預設 10。設 0 代表不自動更新，改用 `python importer.py` |
 | `STALE_MINUTES` | 資料超過幾分鐘沒更新就標示離線，預設 60 |
-| `RETENTION_DAYS` | 歷史資料保留天數，預設 7（每 10 分鐘會新增上千筆，不清理資料庫會一直變大） |
+| `RETENTION_DAYS` | 原始紀錄（每 10 分鐘）保留天數，預設 7（每 10 分鐘會新增上千筆，不清理資料庫會一直變大） |
+| `HOURLY_RETENTION_DAYS` | 每小時彙整保留天數，預設 35。歷史時間軸 7／14／30 天用，至少要 30 |
+| `DAILY_RETENTION_DAYS` | 每日彙整保留天數，預設 400。歷史時間軸 120／365 天用，至少要 365 |
+| `OFFLINE_SOURCES` | 不連線、直接讀 `data/manual/` 檔案的來源，逗號分隔（`water`、`rain`、`cctv`）。預設空白。GitHub Actions 設成 `water`（見下方） |
+| `OFFLINE_NOTE` | 上面那些來源在 `/status` 顯示的說明 |
+| `MANUAL_DIR` | 手動檔案的資料夾，預設 `data/manual` |
 
 ## 水利署與公路局擋連線的問題
 
@@ -52,7 +57,7 @@ PG2 的 notebook 在 Colab 上跑時，水利署回傳 `Request Rejected`，公�
 這個後端的處理方式：
 
 1. 先線上抓
-2. 失敗就改讀 `data/manual/` 的手動檔案，並在 `/status` 的訊息註明「線上抓取失敗，改用手動檔案」
+2. 失敗就改讀 `data/manual/` 的手動檔案，並在 `/status` 的訊息註明「線上抓取失敗，改用手動檔案」（列在 `OFFLINE_SOURCES` 的來源不連線，直接讀檔案）
 3. 兩者都沒有才算失敗，而且**不會影響其他來源，也不會洗掉資料庫裡的舊資料**
 
 手動檔案檔名固定：
@@ -66,6 +71,7 @@ PG2 的 notebook 在 Colab 上跑時，水利署回傳 `Request Rejected`，公�
 用瀏覽器打開 API 網址，另存成對應檔名即可。手動檔案的資料時間是舊的，會依 `STALE_MINUTES` 被標成離線，這是正確的行為。
 
 在自己的電腦（台灣的網路）執行通常可以直接線上抓。**部署到雲端主機（Render、Cloud Run 等）也可能被同樣擋掉**，這點要先實測。
+實測過 GitHub Actions（機器在美國）：**水利署會直接切斷連線**，氣象署和公路局 CCTV 正常，所以水位改由台灣的電腦抓（見下方「GitHub Pages 示範網頁」）。
 
 也可以直接把 PG2 在 Colab 產生的 `disaster_data.db` 放到 `backend/`，後端能直接使用（會自動補上缺少的資料表）。
 
@@ -99,6 +105,7 @@ python tools/build_water_meta.py 下載的檔案.json                  # 轉換�
 
 | 路徑 | 說明 |
 |---|---|
+| `GET /history?days=7` | **前端使用**。歷史時間軸，`days` 可用 7、14、30、120、365，格式見下方「歷史資料」 |
 | `GET /stations` | **前端使用**。水位、雨量、CCTV 合併成約定格式，已判斷狀態。可加 `?types=water,rain` 或 `?bbox=最小經度,最小緯度,最大經度,最大緯度` |
 | `GET /status` | 各來源最近更新結果、資料筆數、有多少測站因缺座標而無法顯示 |
 | `POST /refresh` | 手動更新（每分鐘最多一次） |
@@ -109,6 +116,64 @@ python tools/build_water_meta.py 下載的檔案.json                  # 轉換�
 
 `/stations` 每筆：`id, type, name, county, lat, lng, value, unit, status, updateTime`。
 水位、雨量另有 `trend`（最近數筆，由累積的歷史資料產生，剛啟動時沒有）；雨量另有 `rain10min`、`rain24hr`；CCTV 另有 `imageUrl`、`streamUrl`。
+
+## 歷史資料
+
+伺服器啟動時會立刻爬一次，之後每 `REFRESH_MINUTES` 分鐘爬一次，結果都存進資料庫。**只有後端在執行的時段才會留下紀錄。**
+
+為了保存一年又不讓資料庫無限變大，資料分三層，越舊越粗：
+
+| 層 | 內容 | 保留 | 用途 |
+|---|---|---|---|
+| 原始紀錄 `water_levels`、`rainfall` | 每 10 分鐘一筆 | `RETENTION_DAYS`（7 天） | 即時狀態、趨勢小圖 |
+| `hourly_summary` | 每站每小時的最高值 | `HOURLY_RETENTION_DAYS`（35 天） | 時間軸 7／14／30 天 |
+| `daily_summary` | 每站每天的最高值 | `DAILY_RETENTION_DAYS`（400 天） | 時間軸 120／365 天 |
+
+每次更新後會先彙整、再清理過期資料（`importer.maintain_history()`），只重算最近幾小時，約 0.2 秒。
+以 1700 個測站、24 小時不停執行一年估算，資料庫約 300 MB，`/history` 每次 2 秒內。
+
+`GET /history?days=N` 依範圍切成固定大小的格子，**每格取該時段內的最高值**，再依警戒值判斷狀態：
+
+| 範圍 | 每格 |
+|---|---|
+| 7 天 | 1 小時 |
+| 14 天 | 2 小時 |
+| 30 天 | 6 小時 |
+| 120、365 天 | 1 天 |
+
+只列出有資料的格子。回傳格式（詳見 `history.py`）：
+
+```json
+{
+  "days": 7, "bucketMinutes": 60, "generatedAt": "…",
+  "frames": ["2026-12-01T10:00:00+08:00", "…"],
+  "stations": [
+    { "id": "…", "type": "water", "name": "…", "county": "…", "lat": 24.1, "lng": 121.1, "unit": "m",
+      "values": [2.31, null, "…"], "status": "nw-…" }
+  ]
+}
+```
+
+`values`、`status` 跟 `frames` 一一對應。`status` 每格一個字：`n` 正常、`w` 注意、`a` 警戒、`u` 未設警戒值、`o` 離線、`-` 沒資料。
+雨量站另有 `rain24hr`（每格最大的 24 小時累積雨量）。CCTV 沒有歷史。
+
+## GitHub Pages 示範網頁（靜態匯出）
+
+GitHub Pages 不能跑後端，所以由 GitHub Actions 定時爬資料、匯出成靜態 JSON，跟網頁一起部署（`.github/workflows/deploy.yml`）：
+
+1. 從 Release「data」取回上次的資料庫（`.github/scripts/db_store.sh`；每次 Actions 都是新機器，資料庫要存在外面）
+2. 取得台灣的電腦抓的水位（`collect-water.yml` 上傳的 artifact），放到 `data/manual/water_level.json`
+3. `python tools/export_static.py --refresh`：爬雨量、CCTV（`OFFLINE_SOURCES=water`，水位直接讀上一步的檔案），再匯出到 `public/data/`
+4. 把資料庫存回 Release，建置、發布
+
+匯出的檔案：`latest.json`（同 `/stations`，加上各來源狀態）與 `history-7.json`～`history-365.json`（同 `/history`）。
+雲端的資料庫跟你本機的 `disaster_data.db` 是分開的兩份。設定步驟見根目錄 README「自動更新資料（GitHub Actions）」。
+
+本機也可以匯出來預覽（不用 commit，`public/data/` 不進 git）：
+
+```
+npm run export-data        # 在前端根目錄；或在 backend 執行 python tools/export_static.py
+```
 
 ## 狀態怎麼判斷（暫定，請 SA 確認）
 
@@ -156,11 +221,13 @@ python -m unittest discover -s tests -v
 ```
 main.py                    FastAPI 路由、自動更新
 config.py                  設定與門檻
-db.py                      資料表與查詢
+db.py                      資料表與查詢（含歷史彙整）
 sources.py                 取得與解析三個資料來源（含手動檔案備援）
-importer.py                匯入流程（python importer.py 可手動執行）
+importer.py                匯入流程、歷史彙整與清理（python importer.py 可手動執行）
 stations.py                合併成 /stations、判斷狀態
+history.py                 歷史時間軸 /history
 tools/build_water_meta.py  把水利署站況資料轉成 water_station_meta.json
+tools/export_static.py     匯出靜態 JSON 給 GitHub Pages（--refresh 先爬一次）
 data/water_station_meta.json   水位站名稱、座標、警戒水位
 data/manual/                   手動下載的原始資料（不進 git）
 tests/test_backend.py

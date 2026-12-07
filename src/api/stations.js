@@ -2,14 +2,17 @@ import sample from '../data/stations.sample.json'
 import stationMeta from '../data/station-meta.json'
 import { adaptWaterLevel } from './adapters'
 import { STALE_MINUTES } from '../config'
-import { formatTime } from '../utils'
+import { formatDateTime, formatTime } from '../utils'
 
 // 資料來源模式，在 .env 設定 VITE_DATA_MODE：
 //   sample      全部使用示範資料（預設）
 //   water-level 水位用 PG2 目前的 GET /water-level（需 station-meta.json 補座標），雨量與 CCTV 仍是示範資料
-//   stations    使用 PG2 之後提供的 GET /stations（已合併好、格式與示範資料相同）
+//   stations    使用後端的 GET /stations（已合併好、格式與示範資料相同），也可以看歷史時間軸
+//   static      GitHub Pages 示範網頁用：讀 public/data/ 裡匯出的靜態檔（npm run export-data），不需要後端
 export const DATA_MODE = import.meta.env.VITE_DATA_MODE || 'sample'
 const BASE = import.meta.env.VITE_API_BASE_URL || ''
+// 靜態檔的位置。BASE_URL 是 vite.config.js 的 base（'./'），部署到 GitHub Pages 子路徑也找得到
+const STATIC_BASE = `${import.meta.env.BASE_URL}data/`
 
 const SOURCE_LABEL = { water: '水位', rain: '雨量', cctv: 'CCTV' }
 
@@ -38,19 +41,57 @@ function statusNotices({ sources = [], coverage = {} }) {
 
 const markSample = (list) => list.map((s) => ({ ...s, sample: true }))
 
-async function getJson(path) {
+export async function getJson(path) {
   let res
   try {
     res = await fetch(`${BASE}${path}`)
   } catch {
     throw new Error('連不到後端 API。請確認後端已啟動，並已開啟 CORS。')
   }
-  if (!res.ok) throw new Error(`後端回應錯誤（HTTP ${res.status}）`)
+  if (!res.ok) {
+    const body = await res.json().catch(() => null)
+    throw new Error(body?.detail ? `後端回應錯誤：${body.detail}` : `後端回應錯誤（HTTP ${res.status}）`)
+  }
   return res.json()
 }
 
-// 回傳 { stations: 測站陣列, notices: 要提醒使用者的訊息 }
+// 讀匯出的靜態檔。檔案不存在時，開發伺服器會回傳首頁 HTML 而不是 404，所以用「能不能解析成 JSON」判斷
+export async function getStatic(name) {
+  const missing = `找不到已匯出的資料（${name}）。GitHub Pages 要等 GitHub Actions 成功更新過一次資料；本機預覽請先執行 npm run export-data。`
+  let res
+  try {
+    // 資料由 GitHub Actions 定時更新，不用瀏覽器快取的舊檔（no-cache 會向伺服器確認，沒變就不重新下載）
+    res = await fetch(`${STATIC_BASE}${name}`, { cache: 'no-cache' })
+  } catch {
+    throw new Error('無法讀取資料檔，請檢查網路連線。')
+  }
+  if (!res.ok) throw new Error(missing)
+  try {
+    return JSON.parse(await res.text())
+  } catch {
+    throw new Error(missing)
+  }
+}
+
+// 回傳 { stations: 測站陣列, notices: 要提醒使用者的訊息, tag: 標題旁的標籤（選填） }
 export async function fetchStations() {
+  if (DATA_MODE === 'static') {
+    try {
+      const snapshot = await getStatic('latest.json')
+      return {
+        stations: snapshot.stations,
+        notices: [
+          `這是示範網頁，沒有連線後端；顯示的是 ${formatDateTime(snapshot.generatedAt)} 更新的資料，可能延遲數十分鐘，不是即時資訊。`,
+          // 匯出時一起存的各來源狀態（舊版匯出的檔案沒有）
+          ...(snapshot.status ? statusNotices(snapshot.status) : []),
+        ],
+        tag: '資料快照，非即時資訊',
+      }
+    } catch (e) {
+      return { stations: markSample(sample), notices: [`${e.message}目前先顯示示範資料。`] }
+    }
+  }
+
   if (DATA_MODE === 'stations') {
     const [stations, status] = await Promise.all([
       getJson('/stations'),

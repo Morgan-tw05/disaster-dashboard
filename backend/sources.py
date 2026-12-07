@@ -74,12 +74,17 @@ def _json_or_error(res):
         raise SourceError(f"回傳內容不是 JSON{hint}：{head}")
 
 
-def _live_or_file(fetch, filename, read):
-    """先線上抓；失敗就讀手動檔案。回傳 (資料, 來源, 備註)。"""
+def _live_or_file(source, fetch, filename, read):
+    """先線上抓；失敗就讀手動檔案。回傳 (資料, 來源, 備註)。
+    source 列在 OFFLINE_SOURCES 時不連線，直接讀檔案。"""
+    path = Path(config.MANUAL_DIR) / filename
+    if source in config.OFFLINE_SOURCES:
+        if not path.exists():
+            raise SourceError(f"依設定不連線，但沒有找到檔案 data/manual/{filename}")
+        return read(path), f"file:{filename}", config.OFFLINE_NOTE
     try:
         return fetch(), "live", ""
     except SourceError as err:
-        path = Path(config.MANUAL_DIR) / filename
         if path.exists():
             return read(path), f"file:{filename}", f"線上抓取失敗，改用手動檔案 {filename}（{err}）"
         raise SourceError(f"{err}（也沒有找到手動檔案 data/manual/{filename}）") from err
@@ -109,15 +114,15 @@ def _fetch_cctv():
 
 
 def load_water():
-    return _live_or_file(_fetch_water, "water_level.json", _read_json)
+    return _live_or_file("water", _fetch_water, "water_level.json", _read_json)
 
 
 def load_rain():
-    return _live_or_file(_fetch_rain, "rainfall.json", _read_json)
+    return _live_or_file("rain", _fetch_rain, "rainfall.json", _read_json)
 
 
 def load_cctv():
-    return _live_or_file(_fetch_cctv, "cctv.xml", lambda p: p.read_bytes())
+    return _live_or_file("cctv", _fetch_cctv, "cctv.xml", lambda p: p.read_bytes())
 
 
 # ---------- 解析 ----------

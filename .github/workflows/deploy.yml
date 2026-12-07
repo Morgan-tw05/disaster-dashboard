@@ -1,33 +1,95 @@
-# 選用：push 到 main 時自動建置並發布到 GitHub Pages
-# 使用前需到 repo 的 Settings > Pages，把 Source 設為「GitHub Actions」
+# 更新資料並發布到 GitHub Pages。觸發時機：
+#   - push 到 main
+#   - 每 20 分鐘（雨量、CCTV）
+#   - 台灣的電腦抓完水位（collect-water.yml 完成）
+# 流程：取回上次的資料庫 → 取得水位 → 爬雨量、CCTV → 匯出 public/data/ → 存回資料庫 → 建置 → 發布
+#
+# 使用前（詳見 README「自動更新資料（GitHub Actions）」）：
+#   1. Settings > Pages 的 Source 設為「GitHub Actions」
+#   2. Settings > Secrets and variables > Actions 新增 secret：CWA_API_KEY（氣象署授權碼）
+#   3. 水位需要在台灣的電腦裝 self-hosted runner（標籤 taiwan），見 collect-water.yml
 name: Deploy to GitHub Pages
 
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: "5,25,45 * * * *" # 每 20 分鐘（避開整點，GitHub 整點最塞）
+  workflow_run:
+    workflows: ["Collect water levels"]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # 把資料庫存到 Release「data」
+  actions: read # 下載台灣的電腦抓的水位
   pages: write
   id-token: write
 
-concurrency:
-  group: pages
-  cancel-in-progress: true
-
 jobs:
   build:
+    # 水位沒抓成功（電腦關機被取消、被擋）就不用跑，雨量、CCTV 交給排程
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # 同時只能有一個在讀寫資料庫，而且不能中途取消（存到一半被取消會出問題）
+    concurrency:
+      group: data-update
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+
+      - name: 取回上次的資料庫
+        run: bash .github/scripts/db_store.sh pull backend/disaster_data.db
+
+      - name: 取得台灣的電腦抓的水位
+        env:
+          WATER_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          run_id="$WATER_RUN_ID"
+          if [ -z "$run_id" ]; then
+            # 不是水位觸發的：用最近一次成功的（artifact 只保留 1 天，太舊的就沒有了）
+            run_id=$(gh run list --workflow collect-water.yml --status success --limit 1 \
+              --json databaseId --jq '.[0].databaseId // empty' || true)
+          fi
+          if [ -z "$run_id" ]; then
+            echo "::notice::最近沒有台灣的電腦抓的水位，這次不更新水位"
+            exit 0
+          fi
+          gh run download "$run_id" --name water-snapshot --dir backend/data/manual \
+            || echo "::warning::下載水位失敗（可能超過保留期限），這次不更新水位"
+
+      - name: 爬資料並匯出
+        env:
+          CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+          # GitHub 的機器在國外，連不到水利署：水位直接讀上一步下載的檔案
+          OFFLINE_SOURCES: water
+          OFFLINE_NOTE: GitHub 的機器在國外，連不到水利署；水位由台灣的電腦抓取後轉送，那台電腦沒開機時水位不會更新
+          # 原始紀錄只給即時狀態和趨勢小圖用，雲端只留 2 天，資料庫小一點、上傳下載快一點
+          RETENTION_DAYS: 2
+        run: python backend/tools/export_static.py --refresh
+
+      - name: 存回資料庫
+        run: bash .github/scripts/db_store.sh push backend/disaster_data.db
+
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: npm install
+          cache: npm
+      - run: npm ci
+      # GitHub Pages 不能跑後端：static 模式讀上面匯出的 public/data/
       - run: npm run build
         env:
-          VITE_DATA_MODE: sample
+          VITE_DATA_MODE: static
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
@@ -35,6 +97,9 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

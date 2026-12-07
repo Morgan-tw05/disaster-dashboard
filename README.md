@@ -10,7 +10,8 @@
 ```bash
 npm install
 npm run dev            # 同時啟動後端（埠 7800）與前端，需要先建好 backend/.venv（見 backend/README.md）
-npm run dev:frontend   # 只啟動前端，搭配 VITE_DATA_MODE=sample 不需要後端
+npm run dev:frontend   # 只啟動前端，搭配 VITE_DATA_MODE=sample 或 static 不需要後端
+npm run export-data    # 把資料庫裡爬到的資料匯出到 public/data/，本機預覽 static 模式用（GitHub Pages 由 Actions 自動匯出）
 npm run build          # 建置到 dist/
 ```
 
@@ -21,6 +22,7 @@ npm run build          # 建置到 dist/
 - 左側可開關圖層，並列出需關注（警戒、注意）的測站
 - 點標記或清單項目，右側顯示數值、趨勢圖、更新時間；CCTV 顯示影像區塊
 - 頂部顯示各狀態的測站數量與資料更新時間
+- 歷史時間軸（接後端或靜態資料時）：地圖下方切換「即時／歷史」，選 7、14、30、120、365 天，拖曳或播放時間軸，地圖、統計、詳情跟著變；詳情的趨勢圖標出目前時間點
 - 手機版：地圖在上，詳情與圖層往下排
 
 ## 專案結構
@@ -29,7 +31,8 @@ npm run build          # 建置到 dist/
 src/
   App.vue                 狀態管理（測站、圖層開關、選取的測站）
   config.js               圖層、狀態、地圖範圍、底圖設定
-  api/stations.js         取得測站資料（依 VITE_DATA_MODE 切換示範資料或後端）
+  api/stations.js         取得測站資料（依 VITE_DATA_MODE 切換示範資料、後端或靜態檔）
+  api/history.js          取得歷史時間軸、把某個時間點轉成測站格式
   api/adapters.js         把 PG2 的 /water-level 轉成前端格式、依警戒水位判斷狀態
   data/stations.sample.json   示範資料
   data/station-meta.json      水位站的名稱、座標、警戒水位（待補）
@@ -39,6 +42,7 @@ src/
     MapView.vue           Leaflet 地圖與標記
     DetailPanel.vue       測站詳情
     Sparkline.vue         簡易趨勢折線圖（純 SVG，沒有額外套件）
+    TimelineBar.vue       即時／歷史切換、時間範圍、時間軸
   style.css               全域樣式與標記樣式
 ```
 
@@ -68,11 +72,18 @@ src/
 |---|---|
 | `sample` | 全部是示範資料（預設） |
 | `water-level` | 水位用 PG2 目前的 `GET /water-level`，雨量與 CCTV 仍是示範資料 |
-| `stations` | 用 PG2 之後提供的 `GET /stations`（已合併好，格式同上表），建議最後走這條 |
+| `stations` | 用後端的 `GET /stations`（已合併好，格式同上表），可看歷史時間軸。建議本機開發走這條 |
+| `static` | 讀 `public/data/` 裡匯出的資料（`npm run export-data`），不需要後端，可看歷史時間軸。GitHub Pages 用這個 |
 
 同時填 `VITE_API_BASE_URL`：用 `npm run dev` 啟動時後端在 `http://localhost:7800`；自己另外執行 `uvicorn` 則預設是 `http://localhost:8000`。
 
 `stations` 模式下，左側「資料提醒」會依後端 `/status` 顯示哪個來源沒抓到、改用手動檔案、多少測站缺座標；CCTV 圖層預設關閉（約 2300 支公路攝影機）。
+
+### 歷史資料
+
+後端每次啟動都會立刻爬一次資料，之後每 10 分鐘一次，全部存進資料庫，可以在歷史時間軸回看（只有後端在執行的時段才有紀錄）。
+儲存方式、保留天數、API 格式見 [backend/README.md](backend/README.md)「歷史資料」。
+GitHub Pages 的資料另外由 GitHub Actions 自動更新，見下方「自動更新資料（GitHub Actions）」。
 
 ### `water-level` 模式的限制
 
@@ -111,6 +122,58 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"], allo
 ```
 
 也可以改在 `vite.config.js` 設定 `server.proxy`，由開發伺服器轉發。
+
+## 自動更新資料（GitHub Actions）
+
+GitHub Pages 不能跑後端，改由 GitHub Actions 定時爬資料、匯出成靜態檔再發布；網頁每 5 分鐘重新讀取一次。
+水利署會擋國外的連線（GitHub 的機器在美國，實測連線會被直接切斷），所以水位要在台灣的電腦上抓：
+
+| 資料 | 誰來抓 | 頻率 |
+|---|---|---|
+| 雨量、CCTV | GitHub 的機器（`.github/workflows/deploy.yml`） | 每 20 分鐘，24 小時 |
+| 水位 | 你的電腦（`.github/workflows/collect-water.yml`，self-hosted runner） | 每 10 分鐘，只有開機時 |
+
+- GitHub 的排程常延遲十幾到幾十分鐘，實際間隔會比上表長。
+- 電腦關機或睡眠的時段沒有水位紀錄；網頁上的水位站會因為資料過期而標成離線。
+- 資料庫存在 repo 的 Release「data」（公開，**請不要刪**，刪了歷史就從頭開始）。這份跟你本機的資料庫是分開的。
+
+### 設定步驟
+
+**1. repo 設定**（GitHub 網頁上 repo 的 Settings）
+
+- **Pages**：Source 選「GitHub Actions」（已設定過可跳過）。
+- **Secrets and variables → Actions**：New repository secret，名稱 `CWA_API_KEY`，值填氣象署授權碼。沒填的話雨量抓不到。
+- **Actions → General**：外部 fork 的 pull request workflow 那一區，選最嚴格的「所有外部貢獻者都要核准」（Require approval for all outside collaborators／external contributors）。
+  - repo 是公開的，又用你的電腦當 runner，這步一定要做，避免別人的 PR 在你的電腦上執行程式。
+
+**2. 在你的電腦安裝 runner**
+
+1. Settings → Actions → Runners → **New self-hosted runner**，選 Windows、x64。
+2. 用**系統管理員身分**開 PowerShell，照頁面上的指令執行：下載、解壓、執行 `config.cmd`。
+   - 建議放在 `C:\actions-runner`，不要放在專案資料夾或「下載」裡。
+   - 頁面上的 token 只能用一次，而且很快過期，不要分享給別人。
+3. `config.cmd` 問問題時：
+   - runner group、名稱、work folder：直接 Enter。
+   - **labels：輸入 `taiwan`**（workflow 靠這個標籤找到你的電腦）。
+   - 要不要 run as service：選 **Y**，service 帳號直接 Enter。這樣開機就自動執行，不用登入，也不用開視窗。
+4. 回到 Settings → Actions → Runners，看到你的電腦顯示 **Idle** 就完成了。
+
+用樹莓派等 Linux 機器也可以，選 Linux 照做即可，workflow 兩種系統都支援。
+你的電腦只會執行 `collect-water.yml`：用 PowerShell 下載水利署的公開資料再上傳，不會 checkout、也不會執行 repo 裡的程式。
+
+**3. push 到 main**
+
+push 後 `deploy.yml` 會先跑一次。之後可以在 repo 的 Actions 頁面：
+
+- 看每次執行的結果；
+- 手動執行：選 workflow → Run workflow；
+- 確認資料庫：第一次成功後，Releases 會多一個「data」（Pre-release）。
+
+### 注意
+
+- 水位站要有座標才會顯示：先用 `backend/tools/build_water_meta.py` 產生 `backend/data/water_station_meta.json`，再 commit。
+- 公開 repo 連續 60 天沒有 commit，GitHub 會自動停用排程（會寄信通知），到 Actions 頁面重新啟用即可。
+- 想在本機看 GitHub Pages 的樣子：執行 `npm run export-data`，把 `.env` 的 `VITE_DATA_MODE` 改成 `static`，再執行 `npm run dev:frontend`。
 
 ## 更換底圖
 

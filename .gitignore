@@ -13,3 +13,5 @@ disaster_data.db*
 # 手動下載的原始資料檔不放進 git
 backend/data/manual/*
 !backend/data/manual/.gitkeep
+# 由 GitHub Actions（或本機 npm run export-data）產生，不放進 git
+public/data/

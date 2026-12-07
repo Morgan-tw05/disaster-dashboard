@@ -36,7 +36,7 @@ def _env_float(name, default):
 DB_PATH = Path(_env("DB_PATH", BASE_DIR / "disaster_data.db"))
 # 線上抓不到資料時（例如被對方防火牆擋下）改讀這個資料夾裡手動下載的檔案：
 #   water_level.json（水利署）、rainfall.json（氣象署）、cctv.xml（公路局）
-MANUAL_DIR = BASE_DIR / "data" / "manual"
+MANUAL_DIR = Path(_env("MANUAL_DIR", BASE_DIR / "data" / "manual"))
 WATER_META_FILE = BASE_DIR / "data" / "water_station_meta.json"
 
 # ---- 資料來源 ----
@@ -49,13 +49,22 @@ CWA_API_KEY = _env("CWA_API_KEY", "")
 CCTV_URL = _env("CCTV_URL", "https://cctv-maintain.thb.gov.tw/opendataCCTVs.xml")
 USER_AGENT = _env("USER_AGENT", "Mozilla/5.0 (compatible; disaster-dashboard-student-project)")
 REQUEST_TIMEOUT = _env_float("REQUEST_TIMEOUT", 30)
+# 這些來源不連線，直接讀 data/manual/ 的檔案（逗號分隔：water,rain,cctv）。
+# GitHub Actions 的機器在國外，連不到水利署，水位改由台灣的電腦抓好放進來
+OFFLINE_SOURCES = {s.strip() for s in _env("OFFLINE_SOURCES", "").split(",") if s.strip()}
+OFFLINE_NOTE = _env("OFFLINE_NOTE", "依設定不直接連線，改讀事先放好的檔案")
 
 # ---- 更新與過期 ----
 REFRESH_MINUTES = _env_float("REFRESH_MINUTES", 10)
 STALE_MINUTES = _env_float("STALE_MINUTES", 60)
 
-# 歷史資料（趨勢圖用）保留幾天。每 10 分鐘會新增上千筆，不清理的話資料庫會越來越大。
+# 歷史資料分三層保存，越舊的越粗，資料庫才不會無限變大：
+#   原始紀錄（每 10 分鐘一筆）：即時狀態與趨勢小圖用。每 10 分鐘新增上千筆，所以只留幾天
+#   每小時彙整（每站每小時一筆最高值）：歷史時間軸 7、14、30 天用，至少要 30
+#   每日彙整（每站每天一筆最高值）：歷史時間軸 120、365 天用，至少要 365
 RETENTION_DAYS = _env_float("RETENTION_DAYS", 7)
+HOURLY_RETENTION_DAYS = _env_float("HOURLY_RETENTION_DAYS", 35)
+DAILY_RETENTION_DAYS = _env_float("DAILY_RETENTION_DAYS", 400)
 
 # ---- CORS ----
 CORS_ORIGINS = [o.strip() for o in _env("CORS_ORIGINS", "").split(",") if o.strip()]

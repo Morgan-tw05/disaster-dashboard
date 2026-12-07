@@ -86,15 +86,24 @@ def refresh_all(blocking=True):
             summary[name] = _run(name, job)
         summary["water_meta"] = {"ok": True, "rows": import_water_meta()}
         try:
-            with db.connect() as conn:
-                deleted = db.prune(conn, config.RETENTION_DAYS)
-            if deleted:
-                logger.info("清理超過 %s 天的舊紀錄：%s 筆", config.RETENTION_DAYS, deleted)
+            maintain_history()
         except Exception as e:
-            logger.warning("清理舊紀錄失敗：%s", e)
+            logger.warning("整理歷史資料失敗：%s", e)
         return summary
     finally:
         _LOCK.release()
+
+
+def maintain_history():
+    """先把原始紀錄彙整成每小時、每日最高值，再清理過期資料（順序不能反，否則還沒彙整就被刪掉）。"""
+    with db.connect() as conn:
+        db.rollup(conn)
+        deleted = db.prune(conn, config.RETENTION_DAYS)
+        deleted_summary = db.prune_summaries(conn, config.HOURLY_RETENTION_DAYS, config.DAILY_RETENTION_DAYS)
+    if deleted:
+        logger.info("清理超過 %s 天的原始紀錄：%s 筆", config.RETENTION_DAYS, deleted)
+    if deleted_summary:
+        logger.info("清理過期的歷史彙整：%s 筆", deleted_summary)
 
 
 if __name__ == "__main__":

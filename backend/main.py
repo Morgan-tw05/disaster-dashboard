@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 import config
 import db
+import history
 import importer
 import stations as stations_service
 
@@ -39,7 +40,11 @@ async def _auto_refresh():
 async def lifespan(app: FastAPI):
     db.init_db()
     importer.import_water_meta()
-    task = asyncio.create_task(_auto_refresh()) if config.REFRESH_MINUTES > 0 else None
+    if config.REFRESH_MINUTES > 0:
+        task = asyncio.create_task(_auto_refresh())  # 會立刻更新一次，也會整理歷史資料
+    else:
+        # 不自動更新時，仍在背景整理一次歷史資料（例如剛放進舊資料庫），不擋住伺服器啟動
+        task = asyncio.create_task(asyncio.to_thread(importer.maintain_history))
     yield
     if task:
         task.cancel()
@@ -58,7 +63,10 @@ app.add_middleware(
 
 @app.get("/")
 def home():
-    return {"message": "防災情資後端運作正常", "docs": "/docs", "status": "/status", "stations": "/stations"}
+    return {
+        "message": "防災情資後端運作正常",
+        "docs": "/docs", "status": "/status", "stations": "/stations", "history": "/history?days=7",
+    }
 
 
 @app.get("/status")
@@ -130,6 +138,18 @@ def list_stations(
         min_lng, min_lat, max_lng, max_lat = box
         data = [s for s in data if min_lng <= s["lng"] <= max_lng and min_lat <= s["lat"] <= max_lat]
     return data
+
+
+@app.get("/history")
+def get_history(days: int = Query(7, description="時間範圍（天）：7、14、30、120、365")):
+    """歷史時間軸：每個時段的最高值與狀態。格式說明見 history.py。"""
+    if days not in history.RANGES:
+        raise HTTPException(status_code=422, detail=f"days 只能是 {list(history.RANGES)}")
+    try:
+        return history.build_history(days)
+    except Exception:
+        logger.exception("整理歷史資料失敗")
+        raise HTTPException(status_code=500, detail="整理歷史資料時發生錯誤，詳細原因請看後端終端機")
 
 
 # ---------- 與 PG2 原本 notebook 相容的原始資料 ----------

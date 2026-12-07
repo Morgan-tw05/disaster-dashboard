@@ -1,0 +1,2 @@
+# shell 腳本固定用 LF，GitHub Actions（Linux）和 Git Bash 才能執行
+*.sh text eol=lf

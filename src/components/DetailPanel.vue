@@ -15,14 +15,18 @@ const subtitle = computed(() =>
 )
 const fmtRain = (v) => (v == null ? '—' : `${v} mm`)
 const statusKey = computed(() => (props.station && props.station.status in STATUS ? props.station.status : 'offline'))
-const hasTrend = computed(() => Array.isArray(props.station?.trend) && props.station.trend.length > 1)
+// 至少要兩個有數值的點才畫趨勢（歷史資料裡沒資料的時間點是 null）
+const hasTrend = computed(
+  () => Array.isArray(props.station?.trend) && props.station.trend.filter((v) => typeof v === 'number').length > 1,
+)
+const trendCaption = computed(() => props.station?.trendCaption ?? `最近 ${props.station?.trend?.length} 筆資料`)
 </script>
 
 <template>
   <aside class="panel">
     <div v-if="!station" class="placeholder">
       <h2>測站詳情</h2>
-      <p>點選地圖上的測站標記，或從左側「需關注測站」選一個，這裡會顯示最新數值與趨勢。</p>
+      <p>點選地圖上的測站標記，或從左側「需關注測站」選一個，這裡會顯示數值與趨勢。</p>
     </div>
 
     <article v-else>
@@ -44,9 +48,15 @@ const hasTrend = computed(() => Array.isArray(props.station?.trend) && props.sta
           <strong>{{ station.value ?? '—' }}</strong>
           <span>{{ station.unit }}</span>
         </p>
-        <Sparkline v-if="hasTrend" :values="station.trend" :color="`var(--st-${statusKey})`" />
-        <p v-if="hasTrend" class="caption">最近 {{ station.trend.length }} 筆資料</p>
-        <p v-if="statusKey === 'offline'" class="hint">這個測站的資料已過期或缺漏，數值僅供參考。</p>
+        <Sparkline
+          v-if="hasTrend"
+          :values="station.trend"
+          :highlight="station.trendIndex ?? -1"
+          :color="`var(--st-${statusKey})`"
+        />
+        <p v-if="hasTrend" class="caption">{{ trendCaption }}</p>
+        <p v-if="station.noData" class="hint">這個時間點沒有資料（後端沒有在執行，或測站沒有回報）。</p>
+        <p v-else-if="statusKey === 'offline'" class="hint">這個測站的資料已過期或缺漏，數值僅供參考。</p>
         <p v-else-if="statusKey === 'unknown'" class="hint">這個測站沒有設定警戒水位，無法判斷狀態。</p>
       </template>
 
@@ -63,13 +73,15 @@ const hasTrend = computed(() => Array.isArray(props.station?.trend) && props.sta
 
       <dl class="meta">
         <template v-if="station.type === 'rain'">
-          <dt>10 分鐘雨量</dt>
-          <dd>{{ fmtRain(station.rain10min) }}</dd>
-          <dt>24 小時累積</dt>
+          <template v-if="!station.history">
+            <dt>10 分鐘雨量</dt>
+            <dd>{{ fmtRain(station.rain10min) }}</dd>
+          </template>
+          <dt>{{ station.history ? '24 小時累積（時段最高）' : '24 小時累積' }}</dt>
           <dd>{{ fmtRain(station.rain24hr) }}</dd>
         </template>
-        <dt>更新時間</dt>
-        <dd>{{ formatTime(station.updateTime) }}</dd>
+        <dt>{{ station.history ? '時間' : '更新時間' }}</dt>
+        <dd>{{ station.timeText ?? formatTime(station.updateTime) }}</dd>
         <dt>測站代碼</dt>
         <dd>{{ station.id }}</dd>
         <dt>座標</dt>

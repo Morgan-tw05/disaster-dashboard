@@ -1,0 +1,55 @@
+# 水利署擋國外連線，GitHub 的機器抓不到水位，所以這個 workflow 跑在台灣的電腦上（self-hosted runner，標籤 taiwan）。
+# 只下載水利署的公開資料、上傳成 artifact：不 checkout、不執行 repo 裡的任何程式。
+# 完成後會自動觸發 deploy.yml，把水位匯入資料庫並更新 GitHub Pages。
+# 電腦關機時，排程的工作會排隊等電腦開機（同時最多兩個，其他的自動取消），開機後抓的是當下的資料。
+# 安裝方式見 README「自動更新資料（GitHub Actions）」。
+name: Collect water levels
+
+on:
+  schedule:
+    - cron: "2,12,22,32,42,52 * * * *" # 每 10 分鐘（避開整點，GitHub 整點最塞）
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: collect-water
+  cancel-in-progress: false
+
+jobs:
+  water:
+    runs-on: [self-hosted, taiwan]
+    timeout-minutes: 5
+    env:
+      WRA_URL: https://opendata.wra.gov.tw/api/v2/73c4c3de-4045-4765-abeb-89f9f9cd5ff0?format=JSON&sort=_importdate+asc
+      USER_AGENT: Mozilla/5.0 (compatible; disaster-dashboard-student-project)
+    steps:
+      - name: 下載水利署即時水位（Windows）
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          Remove-Item water_level.json -ErrorAction SilentlyContinue
+          Invoke-WebRequest -UseBasicParsing -Uri $env:WRA_URL -UserAgent $env:USER_AGENT -TimeoutSec 60 -OutFile water_level.json
+          # 被防火牆擋時會拿到 HTML 頁面，ConvertFrom-Json 會失敗；不是陣列也當成失敗
+          $data = Get-Content water_level.json -Raw -Encoding UTF8 | ConvertFrom-Json
+          if (-not ($data -is [array]) -or $data.Count -lt 1) { throw '回傳的內容不是水位資料' }
+          Write-Output "抓到 $($data.Count) 筆水位"
+
+      - name: 下載水利署即時水位（Linux、macOS，例如樹莓派）
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          rm -f water_level.json
+          curl -fsS --max-time 60 -A "$USER_AGENT" -o water_level.json "$WRA_URL"
+          python3 -c "import json; d = json.load(open('water_level.json', encoding='utf-8')); assert isinstance(d, list) and d, '回傳的內容不是水位資料'; print(f'抓到 {len(d)} 筆水位')"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: water-snapshot
+          path: water_level.json
+          retention-days: 1
+          if-no-files-found: error

@@ -1,12 +1,15 @@
 """離線測試：不連網路，用假資料驗證解析、匯入、狀態判斷、API。
 執行：在 backend 資料夾下 python -m unittest discover -s tests -v
 """
+import contextlib
+import io
 import json
 import math
 import shutil
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -16,10 +19,12 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import config  # noqa: E402
 import db  # noqa: E402
+import history  # noqa: E402
 import importer  # noqa: E402
 import sources  # noqa: E402
 import stations as svc  # noqa: E402
 import build_water_meta as bwm  # noqa: E402
+import export_static  # noqa: E402
 
 TW = timezone(timedelta(hours=8))
 
@@ -90,6 +95,7 @@ class Base(unittest.TestCase):
         config.CWA_API_KEY = "test-key"
         config.STALE_MINUTES = 60
         config.RETENTION_DAYS = 36500  # 測試用的假資料日期固定，避免被清理機制刪掉
+        config.OFFLINE_SOURCES = set()
         self._orig = (sources.http_get, sources._fetch_rain)
         # 模擬水利署、公路局擋掉連線（像在 Colab 上遇到的狀況）
         def blocked(url, params=None):
@@ -289,6 +295,187 @@ class TestImportAndBuild(Base):
         self.assertIn("C9", ids)
         self.assertNotIn("R-OLD", ids)  # 舊資料庫沒有雨量站座標
         self.assertEqual(report["rain"]["no_coords"], 1)
+
+
+class TestHistory(Base):
+    """歷史時間軸：分組取最高值、狀態代碼、每日彙整、匯出靜態檔。"""
+
+    NOW = datetime(2026, 11, 21, 0, 0, tzinfo=TW)
+
+    def setUp(self):
+        super().setUp()
+        config.HOURLY_RETENTION_DAYS = 36500
+        config.DAILY_RETENTION_DAYS = 36500
+        db.init_db()
+        with db.connect() as conn:  # W-OK 警戒值：l1 700、l2 690、l3 680
+            db.upsert_water(conn, [
+                ("W-OK", "2026-11-18T09:00:00+08:00", 701.0),  # alert
+                ("W-OK", "2026-11-20T12:10:00", 671.0),        # 舊資料庫沒有時區的時間；normal
+                ("W-OK", "2026-11-20T14:00:00+08:00", 681.0),  # 同一小時取最高 → watch
+                ("W-OK", "2026-11-20T14:40:00+08:00", 679.0),
+                ("W-NOMETA", "2026-11-19T03:00:00+08:00", 1.0),  # 沒有座標，不能產生時間點
+            ])
+        # 再匯入：水位 2026-11-20T15:50、雨量 2026-11-30T16:20，並第一次產生每日彙整
+        importer.refresh_all()
+
+    def test_hourly(self):
+        h = history.build_history(7, now=self.NOW)
+        self.assertEqual(h["bucketMinutes"], 60)
+        self.assertEqual(h["frames"], [
+            "2026-11-18T09:00:00+08:00", "2026-11-20T12:00:00+08:00", "2026-11-20T14:00:00+08:00",
+            "2026-11-20T15:00:00+08:00", "2026-11-30T16:00:00+08:00",
+        ])
+        by = {s["id"]: s for s in h["stations"]}
+        self.assertEqual(set(by), {"W-OK", "W-HI", "W-NEG", "R-WATCH", "R-ALERT", "R-OK"})
+        self.assertEqual(by["W-OK"]["values"], [701.0, 671.0, 681.0, 685.12, None])
+        self.assertEqual(by["W-OK"]["status"], "anww-")
+        self.assertEqual(by["W-HI"]["status"], "---a-")
+        self.assertEqual(by["W-NEG"]["status"], "---u-")
+        self.assertEqual(by["R-ALERT"]["status"], "----a")
+        self.assertEqual(by["R-ALERT"]["rain24hr"], [None, None, None, None, 210.0])
+        self.assertEqual(by["R-WATCH"]["values"][-1], 45.0)
+        self.assertNotIn("rain24hr", by["W-OK"])
+        for s in h["stations"]:
+            self.assertEqual(len(s["values"]), len(h["frames"]))
+            self.assertEqual(len(s["status"]), len(h["frames"]))
+
+    def test_two_hour_buckets(self):
+        h = history.build_history(14, now=self.NOW)
+        self.assertEqual(h["frames"][:3], [
+            "2026-11-18T08:00:00+08:00", "2026-11-20T12:00:00+08:00", "2026-11-20T14:00:00+08:00",
+        ])
+        by = {s["id"]: s for s in h["stations"]}
+        self.assertEqual(by["W-OK"]["values"][:3], [701.0, 671.0, 685.12])  # 14:00、14:40、15:50 同一格
+
+    def test_range_start(self):
+        h = history.build_history(7, now=datetime(2026, 11, 26, 0, 0, tzinfo=TW))
+        self.assertEqual(h["frames"][0], "2026-11-20T12:00:00+08:00")  # 11/18 已超出 7 天
+
+    def test_daily_survives_raw_pruning(self):
+        h = history.build_history(120, now=self.NOW)
+        self.assertEqual(h["frames"], [
+            "2026-11-18T00:00:00+08:00", "2026-11-20T00:00:00+08:00", "2026-11-30T00:00:00+08:00",
+        ])
+        by = {s["id"]: s for s in h["stations"]}
+        self.assertEqual(by["W-OK"]["values"], [701.0, 685.12, None])
+        self.assertEqual(by["W-OK"]["status"], "aw-")
+        self.assertEqual(by["R-ALERT"]["rain24hr"], [None, None, 210.0])
+
+        h7 = history.build_history(7, now=self.NOW)
+        with db.connect() as conn:  # 原始紀錄全部清掉，歷史時間軸還在
+            db.prune(conn, 0)
+        self.assertEqual(history.build_history(120, now=self.NOW), {**h, "generatedAt": unittest.mock.ANY})
+        self.assertEqual(history.build_history(7, now=self.NOW), {**h7, "generatedAt": unittest.mock.ANY})
+        with db.connect() as conn:  # 每小時彙整過期了，每日彙整還在
+            db.prune_summaries(conn, 0, 36500)
+        self.assertEqual(history.build_history(7, now=self.NOW)["frames"], [])
+        self.assertEqual(len(history.build_history(120, now=self.NOW)["frames"]), 3)
+
+    def test_rollup_is_incremental(self):
+        with db.connect() as conn:
+            db.upsert_water(conn, [
+                ("W-OK", "2026-11-30T17:00:00+08:00", 702.0),  # 新的一小時
+                ("W-HI", "2026-11-30T15:50:00+08:00", 1.0),    # 晚到的資料（比已彙整的最後一小時早）
+            ])
+        importer.maintain_history()
+        h = history.build_history(7, now=self.NOW)
+        self.assertEqual(h["frames"][-3:], [
+            "2026-11-30T15:00:00+08:00", "2026-11-30T16:00:00+08:00", "2026-11-30T17:00:00+08:00",
+        ])
+        by = {s["id"]: s for s in h["stations"]}
+        self.assertEqual(by["W-OK"]["values"][-1], 702.0)
+        self.assertEqual(by["W-HI"]["values"][-3], 1.0)
+        by = {s["id"]: s for s in history.build_history(120, now=self.NOW)["stations"]}
+        self.assertEqual(by["W-OK"]["values"][-1], 702.0)
+        self.assertEqual(by["W-OK"]["status"][-1], "a")
+
+    def test_migrate_old_daily_summary(self):
+        """開發中舊版的 daily_summary（主鍵不是時間開頭）會自動改成新結構，資料保留。"""
+        import sqlite3
+        with db.connect() as conn:
+            conn.execute("DROP TABLE daily_summary")
+            conn.execute(
+                "CREATE TABLE daily_summary (type TEXT NOT NULL, station_id TEXT NOT NULL, day TEXT NOT NULL, "
+                "v_max REAL, r24_max REAL, PRIMARY KEY (type, station_id, day))"
+            )
+            conn.execute("INSERT INTO daily_summary VALUES ('water', 'W-OK', '2026-10-01', 700.5, NULL)")
+        db.init_db()
+        conn = sqlite3.connect(config.DB_PATH)
+        sql = conn.execute("SELECT sql FROM sqlite_master WHERE name='daily_summary'").fetchone()[0]
+        rows = conn.execute("SELECT day, type, station_id, v_max FROM daily_summary").fetchall()
+        conn.close()
+        self.assertIn("WITHOUT ROWID", sql)
+        self.assertEqual(rows, [("2026-10-01", "water", "W-OK", 700.5)])
+
+    def test_bad_range(self):
+        with self.assertRaises(ValueError):
+            history.build_history(8)
+
+    def test_export_static(self):
+        out = self.tmp / "public-data"
+        with contextlib.redirect_stdout(io.StringIO()):
+            files = export_static.export(out)
+        self.assertEqual(
+            sorted(p.name for p in out.iterdir()),
+            sorted(["latest.json"] + [f"history-{d}.json" for d in history.RANGES]),
+        )
+        latest = json.loads((out / "latest.json").read_text(encoding="utf-8"))
+        self.assertIn("generatedAt", latest)
+        self.assertEqual({s["type"] for s in latest["stations"]}, {"water", "rain", "cctv"})
+        # 各來源的更新狀態一起匯出，靜態網頁才能提醒哪個來源沒更新
+        self.assertLessEqual({"water", "rain", "cctv"}, {s["source"] for s in latest["status"]["sources"]})
+        self.assertIn("water", latest["status"]["coverage"])
+        h365 = json.loads((out / "history-365.json").read_text(encoding="utf-8"))
+        self.assertEqual(h365, files["history-365.json"])
+        self.assertEqual(h365["bucketMinutes"], 1440)
+
+
+class TestOfflineSources(Base):
+    """GitHub Actions 連不到水利署：水位改讀台灣的電腦抓好的檔案，不連線。"""
+
+    def setUp(self):
+        super().setUp()
+        self.calls = []
+
+        def track(url, params=None):
+            self.calls.append(url)
+            raise sources.SourceError("回傳內容不是 JSON（對方防火牆拒絕了這次連線）")
+
+        sources.http_get = track
+        config.OFFLINE_SOURCES = {"water"}
+        self._note = config.OFFLINE_NOTE
+        config.OFFLINE_NOTE = "水位由台灣的電腦轉送"
+
+    def tearDown(self):
+        config.OFFLINE_SOURCES = set()
+        config.OFFLINE_NOTE = self._note
+        super().tearDown()
+
+    def test_reads_file_without_connecting(self):
+        summary = importer.refresh_all()
+        self.assertTrue(summary["water"]["ok"])
+        self.assertEqual(summary["water"]["origin"], "file:water_level.json")
+        self.assertEqual(summary["water"]["message"], "水位由台灣的電腦轉送")
+        self.assertNotIn(config.WRA_URL, self.calls)
+        self.assertIn(config.CCTV_URL, self.calls)  # 沒列在 OFFLINE_SOURCES 的照常連線
+
+    def test_missing_file(self):
+        (config.MANUAL_DIR / "water_level.json").unlink()
+        summary = importer.refresh_all()
+        self.assertFalse(summary["water"]["ok"])
+        self.assertIn("依設定不連線", summary["water"]["message"])
+        self.assertNotIn(config.WRA_URL, self.calls)
+
+    def test_export_with_refresh(self):
+        out = self.tmp / "public-data"
+        log = io.StringIO()
+        with contextlib.redirect_stdout(log):
+            export_static.main(["--out", str(out), "--refresh"])
+        self.assertIn("water  5 筆（file:water_level.json）", log.getvalue())
+        latest = json.loads((out / "latest.json").read_text(encoding="utf-8"))
+        water = next(s for s in latest["status"]["sources"] if s["source"] == "water")
+        self.assertEqual(water["message"], "水位由台灣的電腦轉送")
+        self.assertTrue(any(s["type"] == "water" for s in latest["stations"]))
 
 
 class TestTM2(unittest.TestCase):
