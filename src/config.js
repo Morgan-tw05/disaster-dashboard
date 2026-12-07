@@ -37,8 +37,6 @@ export const STALE_MINUTES = 60
 // 點水位站、雨量站時，顯示附近幾公里內、最多幾支 CCTV（公路局的道路攝影機）
 export const CCTV_NEARBY_KM = 5
 export const CCTV_NEARBY_MAX = 3
-// 即時影像（MJPEG）約每秒 0.5 MB，很耗流量：最多連續播放這麼久，之後改回快照，要看再按播放
-export const CCTV_LIVE_MS = 3 * 60 * 1000
 
 // 雨量狀態的門檻（mm），只用來在「資料提醒」說明判斷標準；實際判斷在後端，數字要和 backend/config.py 一致
 export const RAIN_RULES = { watch1hr: 40, watch24hr: 80, alert24hr: 200 }

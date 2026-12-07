@@ -1,9 +1,8 @@
 <script setup>
 // 顯示一支 CCTV：即時影像或快照。
 // 公路局的即時影像是 MJPEG，<img> 可以直接播，但約每秒 0.5 MB、很耗流量，所以：
-//   最多連續播 CCTV_LIVE_MS，分頁切到背景也會停，停了就改顯示快照，要看再按播放
+//   分頁切到背景就停，改顯示快照；切回來時，原本在播的會自動繼續（使用者自己按暫停的不會）
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { CCTV_LIVE_MS } from '../config'
 
 const props = defineProps({
   camera: { type: Object, required: true }, // { id, name, imageUrl, streamUrl }
@@ -13,7 +12,7 @@ const img = ref(null)
 const live = ref(false)
 const failed = ref(false)
 const snapshotAt = ref(Date.now()) // 加在快照網址後面，每次都拿新的畫面，不用瀏覽器快取的舊圖
-let timer = null
+let resumeOnShow = false // 因為分頁切到背景才停的，切回來要繼續播
 let closing = false
 
 const src = computed(() => {
@@ -25,17 +24,22 @@ const snapshotText = computed(() =>
 )
 
 function play() {
+  resumeOnShow = false
   if (!props.camera.streamUrl) return
   failed.value = false
   live.value = true
-  clearTimeout(timer)
-  timer = setTimeout(stop, CCTV_LIVE_MS)
 }
 
 function stop() {
-  clearTimeout(timer)
+  resumeOnShow = false
   live.value = false
   snapshotAt.value = Date.now()
+}
+
+// 分頁在背景時先停，切回來再播
+function pauseInBackground() {
+  stop()
+  resumeOnShow = true
 }
 
 function onError() {
@@ -48,15 +52,19 @@ function onError() {
 }
 
 function onVisibility() {
-  if (document.hidden && live.value) stop()
+  if (document.hidden) {
+    if (live.value) pauseInBackground()
+  } else if (resumeOnShow) {
+    play()
+  }
 }
 
-// 換一支攝影機（例如點了另一個測站）就從頭開始：分頁在前景就直接播
+// 換一支攝影機（例如點了另一個測站）就從頭開始：分頁在前景就直接播，在背景就等切回來再播
 watch(
   () => props.camera.id,
   () => {
     failed.value = false
-    if (document.hidden) stop()
+    if (document.hidden) pauseInBackground()
     else play()
   },
   { immediate: true },
@@ -65,7 +73,6 @@ watch(
 onMounted(() => document.addEventListener('visibilitychange', onVisibility))
 onBeforeUnmount(() => {
   closing = true
-  clearTimeout(timer)
   document.removeEventListener('visibilitychange', onVisibility)
   // 元件拿掉時主動清掉網址，確保瀏覽器中斷即時影像的連線，不會在背景繼續下載
   if (img.value) img.value.removeAttribute('src')
