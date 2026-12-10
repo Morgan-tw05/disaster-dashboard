@@ -1,13 +1,12 @@
 # 水利署擋國外連線，GitHub 的機器抓不到水位，所以這個 workflow 跑在台灣的電腦上（self-hosted runner，標籤 taiwan）。
 # 只下載水利署的公開資料、上傳成 artifact：不 checkout、不執行 repo 裡的任何程式。
 # 完成後會自動觸發 deploy.yml，把水位匯入資料庫並更新 GitHub Pages。
-# 電腦關機時，排程的工作會排隊等電腦開機（同時最多兩個，其他的自動取消），開機後抓的是當下的資料。
+# 不用 GitHub 的排程（常延遲、漏跑，這個 repo 甚至完全沒觸發過）：
+# 改由同一台電腦的 Windows 工作排程器每 10 分鐘呼叫 API 觸發（tools/install-water-trigger.ps1），也可以在 Actions 頁面手動執行。
 # 安裝方式見 README「自動更新資料（GitHub Actions）」。
 name: Collect water levels
 
 on:
-  schedule:
-    - cron: "3,13,23,33,43,53 * * * *" # 每 10 分鐘（避開整點，GitHub 整點最塞）
   workflow_dispatch:
 
 permissions:

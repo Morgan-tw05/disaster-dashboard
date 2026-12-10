@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   build:
-    # 水位沒抓成功（電腦關機被取消、被擋）就不用跑，雨量、CCTV 交給排程
+    # 水位沒抓成功（被擋、逾時）就不用跑，雨量、CCTV 交給排程
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 20

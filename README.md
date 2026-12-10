@@ -133,10 +133,11 @@ GitHub Pages 不能跑後端，改由 GitHub Actions 定時爬資料、匯出成
 
 | 資料 | 誰來抓 | 頻率 |
 |---|---|---|
-| 雨量、CCTV | GitHub 的機器（`.github/workflows/deploy.yml`） | 每 20 分鐘，24 小時 |
-| 水位 | 你的電腦（`.github/workflows/collect-water.yml`，self-hosted runner） | 每 10 分鐘，只有開機時 |
+| 雨量、CCTV | GitHub 的機器（`.github/workflows/deploy.yml`） | 每次抓完水位就跟著更新；另外有每 20 分鐘的 GitHub 排程 |
+| 水位 | 你的電腦：Windows 工作排程器觸發 `.github/workflows/collect-water.yml`，由 self-hosted runner 執行 | 每 10 分鐘，只有開機時 |
 
-- GitHub 的排程常延遲十幾到幾十分鐘，實際間隔會比上表長。
+- 水位不用 GitHub 的排程：它常延遲、漏跑，這個 repo 甚至完全沒觸發過，所以改由電腦自己每 10 分鐘觸發。
+- 電腦關機時，雨量、CCTV 只能靠 GitHub 的排程，可能很久才更新一次。
 - 電腦關機或睡眠的時段沒有水位紀錄；網頁上的水位站會因為資料過期而標成離線。
 - 資料庫存在 repo 的 Release「data」（公開，**請不要刪**，刪了歷史就從頭開始）
 
@@ -164,7 +165,37 @@ GitHub Pages 不能跑後端，改由 GitHub Actions 定時爬資料、匯出成
 用樹莓派等 Linux 機器也可以，選 Linux 照做即可，workflow 兩種系統都支援。
 你的電腦只會執行 `collect-water.yml`：用 PowerShell 下載水利署的公開資料再上傳，不會 checkout、也不會執行 repo 裡的程式。
 
-**3. push 到 main**
+**3. 設定每 10 分鐘自動觸發（Windows 工作排程器）**
+
+先建立一個只能觸發這個 repo Actions 的 token：
+
+1. GitHub 右上角頭像 → **Settings** → 左側最下面 **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**。
+2. 填寫：
+   - **Token name**：例如 `water-trigger`。
+   - **Expiration**：選一個期限（例如一年），到期後要重新產生。
+   - **Repository access**：選 **Only select repositories**，只勾這個 repo。
+   - **Permissions**：Repository permissions 的 **Actions** 設成 **Read and write**，其他都不用加（Metadata 會自動變成唯讀，這是必要的）。
+3. 按 **Generate token**，複製 `github_pat_` 開頭的 token。它只會顯示這一次，不要貼到聊天室、檔案或 commit 裡。
+
+再用**系統管理員身分**開 PowerShell，到專案資料夾執行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\install-water-trigger.ps1
+```
+
+- 這台電腦的執行原則是 AllSigned，所以要加 `-ExecutionPolicy Bypass`。
+- 腳本會請你貼上 token（畫面只顯示 `*`），確認能用之後：
+  - 把 token 存到 `C:\ProgramData\disaster-dashboard`：只有系統管理員能修改，一般使用者和 runner 都讀不到；
+  - 在工作排程器建立「disaster-dashboard → collect-water」：以 LOCAL SERVICE 身分每 10 分鐘執行，不用登入，不會跳出視窗；
+  - 立刻試跑一次，顯示成功或失敗的原因。
+- 成功後，Actions 頁面的 Collect water levels 每 10 分鐘會多一筆（顯示 Manually run，因為是用 API 觸發的）。
+- 查看紀錄：`Get-Content C:\ProgramData\disaster-dashboard\trigger-water.log -Encoding UTF8 -Tail 20`。
+- **token 到期或要換 token**：重新執行同一個指令。
+- **移除**：同一個指令最後加 `-Uninstall`，再到 GitHub 把 token 刪掉。
+
+Linux 的 runner 改用 cron 定時呼叫同一個 API（`POST /repos/{owner}/{repo}/actions/workflows/collect-water.yml/dispatches`，body `{"ref":"main"}`）。
+
+**4. push 到 main**
 
 push 後 `deploy.yml` 會先跑一次。之後可以在 repo 的 Actions 頁面：
 
@@ -175,7 +206,8 @@ push 後 `deploy.yml` 會先跑一次。之後可以在 repo 的 Actions 頁面�
 ### 注意
 
 - 水位站要有座標才會顯示，座標放在 `backend/data/water_station_meta.json`。水利署新增測站、網頁提醒「缺少座標」的數量變多時，在 `backend` 資料夾執行 `.venv\Scripts\python.exe tools\build_water_meta.py` 重新產生（要在台灣的網路），再 commit。
-- 公開 repo 連續 60 天沒有 commit，GitHub 會自動停用排程（會寄信通知），到 Actions 頁面重新啟用即可。
+- 公開 repo 連續 60 天沒有 commit，GitHub 會自動停用雨量、CCTV 的排程（會寄信通知），到 Actions 頁面重新啟用即可。水位是電腦觸發的，不受影響。
+- 水位突然停了：先看 `trigger-water.log` 最後幾行，最常見的是 token 過期（401），重新產生 token 再執行安裝腳本。
 - 想在本機看 GitHub Pages 的樣子：執行 `npm run export-data`，把 `.env` 的 `VITE_DATA_MODE` 改成 `static`，再執行 `npm run dev:frontend`。
 
 ## 更換底圖
